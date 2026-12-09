@@ -9,6 +9,9 @@ classdef TabGroup < matlab.ui.componentcontainer.ComponentContainer
 %   be changed after construction. Their defaults match MATLAB's dark tabs.
 %   BorderColor and BorderWidth control the perimeter and tab dividers.
 %   The selected header meets the pane without a bottom divider.
+%   VerticalChromeHeight reports the height outside the content pane even
+%   before layout. SelectionChangedFcn receives OldTab and NewTab after a
+%   selection change. Adding the first tab selects it silently.
 %
 %   See also matlabx.ui.container.Accordion,
 %   matlabx.ui.container.demos.tabGroupDemo
@@ -52,6 +55,21 @@ classdef TabGroup < matlab.ui.componentcontainer.ComponentContainer
         SelectedTab (1,1) string
     end
 
+    properties (Dependent, SetAccess=private)
+        % Height of the tab strip and perimeter outside the pane, in layout pixels.
+        VerticalChromeHeight (1,1) double
+    end
+
+    events (HasCallbackProperty, NotifyAccess=protected)
+        % Emitted after a click or SelectedTab assignment switches the visible pane.
+        SelectionChanged
+    end
+
+    properties (Constant, Access=private)
+        % Header height before the bottom divider, including vertical padding.
+        HeaderHeight (1,1) double = 27
+    end
+
     properties (Access=private, Transient, NonCopyable)
         % Border-colored backing for the full tab group.
         OuterGrid
@@ -86,11 +104,11 @@ classdef TabGroup < matlab.ui.componentcontainer.ComponentContainer
                 RowHeight={'1x'},ColumnWidth={'1x'},Padding=0,BackgroundColor=obj.BorderColor);
             % The inner grid's padding draws one perimeter around both rows.
             obj.MainGrid = uigridlayout(obj.OuterGrid,[2 1], ...
-                RowHeight={'fit','1x'},ColumnWidth={'1x'}, ...
+                RowHeight={0,'1x'},ColumnWidth={'1x'}, ...
                 Padding=repmat(obj.BorderWidth,1,4),RowSpacing=0, ...
                 BackgroundColor=obj.BorderColor);
             obj.HeaderStrip = uigridlayout(obj.MainGrid,[1 1], ...
-                RowHeight={'fit'},ColumnWidth={'1x'},Padding=0, ...
+                RowHeight={'1x'},ColumnWidth={'1x'},Padding=0, ...
                 ColumnSpacing=obj.BorderWidth,BackgroundColor=obj.BorderColor);
             obj.HeaderStrip.Layout.Row = 1;
             obj.HeaderFiller = uigridlayout(obj.HeaderStrip,[1 1], ...
@@ -111,6 +129,7 @@ classdef TabGroup < matlab.ui.componentcontainer.ComponentContainer
             obj.OuterGrid.BackgroundColor = obj.BorderColor;
             obj.MainGrid.BackgroundColor = obj.BorderColor;
             obj.MainGrid.Padding = repmat(obj.BorderWidth,1,4);
+            obj.MainGrid.RowHeight = {obj.headerStripHeight(),'1x'};
             obj.HeaderStrip.BackgroundColor = obj.BorderColor;
             obj.HeaderStrip.ColumnSpacing = obj.BorderWidth;
             obj.HeaderFiller.BackgroundColor = obj.BorderColor;
@@ -149,8 +168,8 @@ classdef TabGroup < matlab.ui.componentcontainer.ComponentContainer
             backing.Layout.Column = index;
             % The inset header holds the text and its spacing.
             header = uigridlayout(backing,[1 1], ...
-                RowHeight={'fit'},ColumnWidth={'fit'},Padding=[10 5 10 5]);
-            label = uilabel(header,Text=name);
+                RowHeight={'1x'},ColumnWidth={'fit'},Padding=[10 5 10 5]);
+            label = uilabel(header,Text=name,FontSize=12);
 
             % Panes share the body cell. Keeping them mounted preserves controls.
             pane = uigridlayout(obj.MainGrid,[1 1], ...
@@ -161,7 +180,9 @@ classdef TabGroup < matlab.ui.componentcontainer.ComponentContainer
                 'Header',header,'Label',label,'Pane',pane);
 
             if index == 1
-                obj.SelectedTab = name;
+                % Initial selection is silent while callers build the panes.
+                obj.SelectedTab_ = name;
+                obj.update();
             else
                 pane.BackgroundColor = obj.PaneBackgroundColor;
                 obj.applyHeaderColor(index);
@@ -195,8 +216,16 @@ classdef TabGroup < matlab.ui.componentcontainer.ComponentContainer
             if isempty(obj.getPane(name))
                 error('matlabx:ui:container:UnknownTab','No tab named "%s" exists.',name);
             end
+            previous = obj.SelectedTab_;
             obj.SelectedTab_ = name;
             obj.update();
+            notify(obj,'SelectionChanged', ...
+                matlabx.ui.container.TabGroupSelectionChangedData(previous,name));
+        end
+
+        function height = get.VerticalChromeHeight(obj)
+        %GET.VERTICALCHROMEHEIGHT Return the same geometry used by the layout.
+            height = obj.headerStripHeight() + 2*obj.BorderWidth;
         end
 
         function delete(obj)
@@ -247,6 +276,12 @@ classdef TabGroup < matlab.ui.componentcontainer.ComponentContainer
     end
 
     methods (Access=private)
+        function height = headerStripHeight(obj)
+        %HEADERSTRIPHEIGHT Include the bottom divider below unselected headers.
+            height = 0;
+            if ~isempty(obj.Tabs), height = obj.HeaderHeight + obj.BorderWidth; end
+        end
+
         function index = headerIndex(obj,target)
         %HEADERINDEX Find the header that owns a target, or return zero.
             index = 0;
