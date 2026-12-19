@@ -22,6 +22,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
  * showImage and replies via showPixel. Callbacks are optional for static
  * images. onAction receives properties, metadata, color, lut, activate,
  * and decorationChanged. options.onViewChange receives normalized views.
+ * options.imageRendering selects "auto", "pixelated", or "smooth".
  */
 function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {},
     onAction = () => {}, options = {}) {
@@ -95,6 +96,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     let size = [0, 0];
     let scale = 1;
     let fit = true;
+    let imageRendering = "auto";
     let space = false;
     let pan = false;
     let drag;
@@ -460,13 +462,26 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         });
     }
 
+    function updateImageRendering() {
+        const pixelated = imageRendering === "pixelated" ||
+            (imageRendering === "auto" && !fit && scale >= 2);
+        image.classList.toggle("is-pixelated", pixelated);
+    }
+
+    function setImageRendering(mode) {
+        if (!["auto","pixelated","smooth"].includes(mode)) {
+            throw new RangeError(`Unknown image rendering mode: ${mode}`);
+        }
+        imageRendering = mode;
+        updateImageRendering();
+    }
+
     function refreshSize() {
         if (!size[0] || !scroll.clientWidth || !scroll.clientHeight) return;
         if (fit) scale = Math.min(scroll.clientWidth / size[0], scroll.clientHeight / size[1]);
         image.style.width = `${scale * size[0]}px`;
         image.style.height = `${scale * size[1]}px`;
-        // Keep Fit smooth and reveal source pixels at higher manual zoom.
-        image.classList.toggle("is-pixelated", !fit && scale >= 2);
+        updateImageRendering();
         updateBottomInfo();
         viewGroup.update(fit ? "fit" : scale === 1 ? "actual" : "",fit || scale === 1);
         roi.render();
@@ -758,6 +773,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         }
     }
 
+    setImageRendering(options.imageRendering ?? "auto");
     syncCursor();
     decorationGroup.update(decorationTool,decorations[decorationTool]);
     syncDecorationChecks();
@@ -767,7 +783,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     });
     return {
         decorations, setDecoration, setDecorationStyle, calibration,
-        setToolbarPlacement, getView, setView, setLayer,
+        setToolbarPlacement, setImageRendering, getView, setView, setLayer,
         setLayerVisible(id,visible) {
             layers.get(id)?.classList.toggle("is-hidden",!visible);
         },

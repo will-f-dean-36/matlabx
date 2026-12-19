@@ -87,6 +87,11 @@ via `setToolbarPlacement("overlay")`; use `"docked"` to restore the row.
 The toolbar can collapse in either placement. Fit uses smooth scaling and
 manual zoom at 200% and above displays pixelated previews.
 
+- Pass `options.imageRendering: "pixelated"` to show crisp pixels at every
+  zoom, including Fit. Use `"smooth"` to keep interpolation at every zoom
+  or `"auto"` for the default switch. Call `setImageRendering(mode)` to
+  change this on a mounted viewport without reloading the image.
+
 - `showImage({png, sourceSize, token, file, name, type, channel, integer,
   calibration, colorbar})` decodes a base64 PNG. Only `png` is required to
   show an image. `sourceSize` is `[width,height]` in source pixels. Supply it
