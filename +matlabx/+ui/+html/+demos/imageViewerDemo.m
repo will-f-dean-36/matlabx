@@ -461,7 +461,7 @@ function counts = imageHistogram(pixels)
 end
 
 function limits = automaticLimits(plane,method,fallback)
-%AUTOMATICLIMITS Match the OOPS contrast presets on the current source plane.
+%AUTOMATICLIMITS Compute the selected contrast preset for the source plane.
     finite = double(plane(isfinite(plane)));
     limits = fallback;
     if isempty(finite), return; end

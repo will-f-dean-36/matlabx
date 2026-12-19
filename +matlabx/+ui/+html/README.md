@@ -42,7 +42,7 @@ initial panel. Use `.left-panel` and `.right-panel` for sidebar sizing.
 - `shell.setLayout(id)` applies the layout. Call it once after construction.
   `htmlShellLayouts()` lists the 12 standard presets and their IDs. The shell
   offers the presets supported by the supplied pane count.
-- To define OOPS-specific presets, pass `options.layouts` as
+- To define custom presets, pass `options.layouts` as
   `{id, label, tiles}` records. `tiles` is a rectangular matrix of one-based
   pane IDs. Repeated IDs must describe a rectangle. For example,
   `[[1,1,2,3],[1,1,4,5]]` gives a single left pane and four right panes.
@@ -125,8 +125,8 @@ receives `{revision}` and returns Plotly `traces`, `layout`, and optional
   (`show`, `hover`, `hide`) also come from the plot specification. Add
   app-specific entries with `contextActions: [{label,run}]`.
 - `onEvent` forwards Plotly click, hover, unhover, selected, deselect, and
-  relayout events. Use trace `customdata` to carry OOPS object IDs and let
-  the project decide what to select. Keep app settings separate from
+  relayout events. Use trace `customdata` to carry app-defined object IDs and let
+  the app decide what to select. Keep app settings separate from
   interactive ranges unless the user explicitly saves those ranges.
 - `host.toImage({format:"svg",width,height})` returns a Plotly data URL
   for the last completed render. The app owns file writing, clipboard
@@ -134,7 +134,7 @@ receives `{revision}` and returns Plotly `traces`, `layout`, and optional
   the trace types exercised by the demo. Verify new trace types in that build.
 
 The demo has example histogram, scatter, violin/swarm, and polar histogram
-specification providers. OOPS should supply its own renderers and data.
+specification providers. Each app supplies its own plot specifications and data.
 
 ## Display controls, log and themes
 
@@ -164,26 +164,7 @@ specification providers. OOPS should supply its own renderers and data.
   An explicit MATLABX theme applies registry roles to the document.
   For live changes send `matlabx.ui.html.themeData(selection)` and call
   `applyHTMLTheme(document.documentElement, event.Data)`. Call `request()`
-  on plots that use the host's theme-derived default colors. OOPS can pass
-  an existing registry ID or customized MATLABX Theme. The theme is
+  on plots that use the host's theme-derived default colors. Pass a registry
+  ID or a customized MATLABX Theme. The theme is
   document-local, so multiple apps can use different themes simultaneously.
   Apply the same theme separately to MATLAB-owned dialogs if desired.
-
-## OOPS migration milestone
-
-Build a second workspace with the existing OOPS GUI available during
-migration. Keep project I/O, calibration, analysis, data exports, and the
-native dialogs on their current paths. Open a real project, link two
-compatible viewers, render mask/orientation/boundary layers, and route
-selection between the object tree and the project model using stable IDs.
-Mount the real object fit and midline scan in the Plot host and check
-dual-axis settings, plot copy, and SVG export. Preserve existing view
-presets by translating each into layout plus pane sources. Keep the group,
-image, and object trees on the left and put the focused pane's image or
-plot options on the right.
-
-The remaining integration work includes hit testing and model-backed
-boundary deletion, linking cropped views, large-project performance,
-plot export measurements, and the complete OOPS menu and processing
-flows. Use the demo to check shared rendering behavior and OOPS UI tests
-to check application semantics.
