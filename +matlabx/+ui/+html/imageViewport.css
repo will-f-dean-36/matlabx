@@ -142,7 +142,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 .viewport-icon-button { display: grid; place-items: center; width: 29px; height: 29px; padding: 0; }
 .viewport-icon-button span { font-size: 12px; }
 .viewport-menu-toggle { display: grid; place-items: center; padding: 0 3px; min-width: 15px; }
-.viewport-menu-toggle::after, .display-dropdown > button::after, .toolbar-collapse::after {
+.display-dropdown > button::after {
     content: "";
     flex: none;
     width: 8px;
@@ -152,8 +152,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 }
 .toolbar-tools { display: flex; flex-wrap: wrap; align-items: center; gap: inherit; min-width: 0; }
 .toolbar-collapse { flex: none; }
-.toolbar-collapse::after { transform: rotate(90deg); }
-.toolbar-collapse[aria-expanded="true"]::after { transform: rotate(-90deg); }
+.viewport-menu-toggle [data-icon] { width: 12px; height: 12px; }
 .viewport-tool-group > .viewport-icon-button { border-radius: 4px 0 0 4px; }
 .viewport-tool-group > .viewport-menu-toggle {
     border-radius: 0 4px 4px 0;

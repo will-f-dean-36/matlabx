@@ -189,12 +189,15 @@ function createImageOverlays(svg, viewport, picture, panActive, onBoundaryStateC
 
     function paintBoundary(item) {
         if (!item || item.type !== "boundary") return;
-        const appearance = style.useHoverStyle && item === hovered ? style.hover
-            : selected.has(item) ? style.selected : style;
+        const override = style.useHoverStyle && item === hovered ? style.hover
+            : selected.has(item) ? style.selected : null;
+        const appearance = override ?? style;
+        // App colors affect the base outline. Hover and selection own their full style.
+        const stroke = override ? override.stroke : item.stroke ?? style.stroke;
         const width = Number(appearance.width) + (item === active ? 1 : 0);
-        const paint = [appearance.stroke,width,appearance.fill];
+        const paint = [stroke,width,appearance.stroke,appearance.fill];
         if (item.paint && paint.every((value,index) => value === item.paint[index])) return;
-        item.node.setAttribute("stroke",appearance.stroke);
+        item.node.setAttribute("stroke",stroke);
         item.node.setAttribute("stroke-width",width);
         item.node.setAttribute("fill",appearance.stroke);
         item.node.setAttribute("fill-opacity",appearance.fill);
@@ -272,13 +275,13 @@ function createImageOverlays(svg, viewport, picture, panActive, onBoundaryStateC
     function setBoundaries(records = []) {
         const state = boundaryState();
         const next = new Map();
-        for (const { id, points, rings = [points], visible = true } of records) {
+        for (const { id, points, rings = [points], visible = true, stroke } of records) {
             if (typeof id !== "string" || !id || next.has(id) ||
                 !rings.length || rings.some(ring => !ring || ring.length < 3 ||
                     ring.some(point => point.length !== 2 || !point.every(Number.isFinite)))) {
                 throw new RangeError("Each boundary requires a unique string ID and finite polygon coordinates.");
             }
-            next.set(id,{ id,type:"boundary",rings,visible });
+            next.set(id,{ id,type:"boundary",rings,visible,stroke });
         }
         for (const [id,item] of boundaries) if (!next.has(id)) item.node.remove();
         let position = boundaryGroup.firstChild;
@@ -297,7 +300,10 @@ function createImageOverlays(svg, viewport, picture, panActive, onBoundaryStateC
             item.paint = previous?.paint;
         }
         boundaries = next;
-        if (hovered?.type === "boundary") hovered = undefined;
+        if (hovered?.type === "boundary") {
+            const replacement = boundaries.get(hovered.id);
+            hovered = replacement && isBoundaryVisible(replacement) ? replacement : undefined;
+        }
         if (gesture?.item?.type === "boundary") gesture = undefined;
         setBoundaryState(state);
         // The new records can reuse paths whose previous appearance is now stale.

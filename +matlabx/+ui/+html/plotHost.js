@@ -47,8 +47,8 @@ function createPlotHost(view, options = {}) {
     toolbar.setAttribute("role","group");
     toolbar.setAttribute("aria-label","Plot navigation");
     const tools = [
-        ["zoom","Zoom","⌕"], ["pan","Pan","✥"], ["select","Box select","□"],
-        ["lasso","Lasso select","〰"], ["reset","Reset view","↺"]
+        ["zoom","Zoom","toolbar-zoom"], ["pan","Pan","toolbar-pan"], ["select","Box select","toolbar-marquee"],
+        ["lasso","Lasso select","toolbar-lasso"], ["reset","Reset view","toolbar-reset-view"]
     ];
     function runTool(action) {
         if (action === "reset") viewRevision++;
@@ -75,7 +75,9 @@ function createPlotHost(view, options = {}) {
         button.className = "viewport-icon-button";
         button.title = label;
         button.setAttribute("aria-label",label);
-        button.textContent = icon;
+        const artwork = document.createElement("span");
+        setHTMLIcon(artwork,icon);
+        button.append(artwork);
         button.addEventListener("click", () => runTool(action));
         toolbar.append(button);
         return button;

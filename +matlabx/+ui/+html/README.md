@@ -16,8 +16,13 @@ Pass trusted app markup and source to `matlabx.ui.html.document`. Markup is a
 complete HTML document with closing `</head>` and `</body>` tags. Supply the
 app's `setup(htmlComponent)` function through `Scripts` and keep application
 data in `uihtml.Data` or named events. The document function embeds MATLABX
-styles, scripts, and viewport icons. `IncludePlotly=true` adds the local,
+styles, scripts, and the shared HTML icon catalog. `IncludePlotly=true` adds the local,
 MIT-licensed Plotly.js Basic bundle. It requires no CDN.
+
+Find the source SVGs under `assets/icons/html`. Call
+`setHTMLIcon(slot, "histogram")` to place a catalog icon in an element.
+Use the `toolbar-` prefix for the `matlabx-toolbar` subfolder, for example
+`setHTMLIcon(slot, "toolbar-pan")`. Icons inherit the surrounding text color.
 
 ```matlab
 source = matlabx.ui.html.document(markup,Styles=appCSS,Scripts=appJS, ...
@@ -124,7 +129,10 @@ manual zoom at 200% and above displays pixelated previews.
   that should respond to the viewport's selection tools, use the separate
   registration API below.
 - After loading the source image, call `viewport.roi.setBoundaries(records)`
-  with `{id, points, visible?}` records in source pixel-edge coordinates.
+  with `{id, points, visible?, stroke?}` records in source pixel-edge coordinates.
+  An optional CSS `stroke` color overrides the base outline. Hover and
+  selection styles take precedence. Updating colors reuses paths for
+  matching IDs and preserves their active and selected state.
   Use unique string IDs. Supply `rings` in place of `points` for multiple
   contours or holes, which use even-odd fill. Registering a new list
   replaces the geometry, keeps state for matching IDs, and clears it for

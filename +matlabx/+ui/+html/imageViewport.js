@@ -34,11 +34,11 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     root.innerHTML = `
         <div class="image-viewport-toolbar" role="group" aria-label="Image navigation">
             <div data-group="view"></div>
-            <button data-action="pan" class="viewport-icon-button" title="Pan" aria-label="Pan" aria-pressed="false"><span aria-hidden="true">✥</span></button>
+            <button data-action="pan" class="viewport-icon-button" title="Pan" aria-label="Pan" aria-pressed="false"><span aria-hidden="true" data-icon="toolbar-pan"></span></button>
             <div data-group="selection"></div>
             <div data-group="drawing"></div>
             <div data-group="decorations"></div>
-            <button type="button" data-action="mask" class="viewport-icon-button" aria-label="Mask" aria-pressed="false" hidden><span data-icon="mask" aria-hidden="true"></span></button>
+            <button type="button" data-action="mask" class="viewport-icon-button" aria-label="Mask" aria-pressed="false" hidden><span data-icon="toolbar-mask" aria-hidden="true"></span></button>
         </div>
         <output class="image-viewport-top-info" hidden></output>
         <div class="image-viewport-body">
@@ -84,17 +84,9 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     const scaleBar = find(".image-scale-bar");
     const panButton = find('[data-action="pan"]');
     let activeTool = "select";
-    const selectTools = [["marquee","Marquee","marquee"],["lasso","Lasso","lasso"]];
-    const drawTools = [["line","Line","line"],["rect","Rectangle","rect"],["circle","Circle","circle"],
-        ["polygon","Polygon","polygon"],["point","Point","point"],["square","Square","square"]];
-    const drawingIcons = {
-        line: '<path d="M4 16 16 4"/>',
-        rect: '<rect x="2.5" y="5" width="15" height="10"/>',
-        circle: '<circle cx="10" cy="10" r="7"/>',
-        polygon: '<path d="M3 3h14l-4 7 4 7H3z"/>',
-        point: '<path d="M10 4v12M4 10h12"/>',
-        square: '<rect x="3.5" y="3.5" width="13" height="13"/>'
-    };
+    const selectTools = [["marquee","Marquee","toolbar-marquee"],["lasso","Lasso","toolbar-lasso"]];
+    const drawTools = [["line","Line","toolbar-line"],["rect","Rectangle","toolbar-rectangle"],["circle","Circle","toolbar-circle"],
+        ["polygon","Polygon","toolbar-polygon"],["point","Point","toolbar-point"],["square","Square","toolbar-square"]];
     const contextMenu = find(".image-context-menu");
     const maskButton = find('[data-action="mask"]');
     let contextActions = options.contextActions;
@@ -236,25 +228,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         }
     }
 
-    function setIcon(node, key) {
-        const namespace = "http://www.w3.org/2000/svg";
-        const icon = document.createElementNS(namespace,"svg");
-        if (drawingIcons[key]) {
-            icon.setAttribute("viewBox","0 0 20 20");
-            icon.style.fill = "none";
-            icon.setAttribute("stroke","currentColor");
-            icon.setAttribute("stroke-width","1.35");
-            icon.setAttribute("stroke-linecap","round");
-            icon.setAttribute("stroke-linejoin","round");
-            icon.innerHTML = drawingIcons[key];
-        } else {
-            const use = document.createElementNS(namespace,"use");
-            use.setAttribute("href",`#viewport-icon-${key}`);
-            icon.append(use);
-        }
-        node.replaceChildren(icon);
-    }
-    for (const node of root.querySelectorAll("[data-icon]")) setIcon(node,node.dataset.icon);
+    for (const node of root.querySelectorAll("[data-icon]")) setHTMLIcon(node,node.dataset.icon);
 
     const groups = [];
     function toolGroup(node, label, tools, apply) {
@@ -267,6 +241,9 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         toggle.type = primary.type = "button";
         toggle.setAttribute("aria-label",label);
         toggle.setAttribute("aria-haspopup","menu");
+        const chevron = document.createElement("span");
+        setHTMLIcon(chevron,"toolbar-open-options");
+        toggle.append(chevron);
         menu.className = "viewport-tool-menu";
         menu.setAttribute("role","menu");
         let current = tools[0];
@@ -276,10 +253,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             if (item[2] instanceof Node) {
                 icon.dataset.icon = "";
                 icon.append(item[2].cloneNode(true));
-            } else if (/^[a-z]+$/.test(item[2])) {
-                icon.dataset.icon = item[2];
-                setIcon(icon,item[2]);
-            } else icon.textContent = item[2];
+            } else setHTMLIcon(icon,item[2]);
             button.replaceChildren(icon);
             if (withLabel) button.append(item[1]);
             button.title = item[1];
@@ -340,12 +314,12 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     const viewGroup = toolGroup(find('[data-group="view"]'),"Zoom presets",
-        [["fit","Fit image","fit"],["actual","Actual size","1:1"]],
+        [["fit","Fit image","toolbar-fit-image"],["actual","Actual size","toolbar-actual-size"]],
         value => setZoom(value === "fit" ? scale : 1,value === "fit"));
     const selectGroup = toolGroup(find('[data-group="selection"]'),"Selection tools",selectTools,chooseTool);
     const drawGroup = toolGroup(find('[data-group="drawing"]'),"Drawing tools",drawTools,chooseTool);
-    const decorationTools = [["colorbar","Colorbar","colorbar"],["info","Pixel Info","info"],
-        ["indicator","Viewport indicator","▣"],["scale","Scale bar","━"]];
+    const decorationTools = [["colorbar","Colorbar","toolbar-colorbar"],["info","Pixel Info","toolbar-pixel-info"],
+        ["indicator","Viewport indicator","toolbar-viewport-indicator"],["scale","Scale bar","toolbar-scale-bar"]];
     const decorationGroup = toolGroup(find('[data-group="decorations"]'),"Decorations",decorationTools,toggleDecoration);
 
     function setDecoration(name,value) {
@@ -1000,7 +974,10 @@ function addToolbarCollapse(toolbar, onToggle) {
     const button = document.createElement("button");
     button.className = "viewport-icon-button toolbar-collapse";
     button.type = "button";
+    const icon = document.createElement("span");
+    button.append(icon);
     function setExpanded(expanded) {
+        setHTMLIcon(icon,expanded ? "toolbar-collapse-toolbar" : "toolbar-expand-toolbar");
         tools.hidden = !expanded;
         const label = expanded ? "Collapse toolbar" : "Expand toolbar";
         button.title = label;
@@ -1014,4 +991,17 @@ function addToolbarCollapse(toolbar, onToggle) {
     setExpanded(true);
     toolbar.append(tools,button);
     return tools;
+}
+
+
+// Place a catalog symbol in a decorative icon slot. The surrounding control owns its label.
+function setHTMLIcon(slot, name) {
+    const namespace = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(namespace,"svg");
+    const use = document.createElementNS(namespace,"use");
+    use.setAttribute("href",`#html-icon-${name}`);
+    svg.append(use);
+    slot.dataset.icon = name;
+    slot.setAttribute("aria-hidden","true");
+    slot.replaceChildren(svg);
 }

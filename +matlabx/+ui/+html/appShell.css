@@ -118,7 +118,8 @@ button[aria-expanded="true"]:not(.toolbar-collapse), button[aria-pressed="true"]
     padding: 5px;
     background: var(--strip);
 }
-.rail-button { width: 34px; height: 34px; padding: 0; font-size: 20px; }
+.rail-button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; font-size: 20px; }
+.rail-button [data-icon] { width: 20px; height: 20px; }
 .rail:first-child { box-shadow: inset -1px 0 var(--border); }
 .rail:last-child { box-shadow: inset 1px 0 var(--border); }
 

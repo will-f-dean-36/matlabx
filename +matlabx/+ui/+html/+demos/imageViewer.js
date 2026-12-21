@@ -17,6 +17,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 
 function setup(htmlComponent) {
+    // Use the shared catalog for the demo rails.
+    for (const slot of document.querySelectorAll(".rail [data-icon]")) setHTMLIcon(slot,slot.dataset.icon);
     const byId = id => document.getElementById(id);
     const list = byId("image-list");
     const views = byId("views");
