@@ -93,8 +93,9 @@ function createImageOverlays(svg, viewport, picture, panActive, onBoundaryStateC
         if (!preview) {
             node.dataset.overlay = index;
             node.setAttribute("pointer-events","all");
-        } else if (dashed) {
-            node.setAttribute("stroke-dasharray","5 3");
+        } else {
+            node.dataset.roiPreview = "";
+            if (dashed) node.setAttribute("stroke-dasharray","5 3");
         }
         drawingGroup.append(node);
 
@@ -319,13 +320,31 @@ function createImageOverlays(svg, viewport, picture, panActive, onBoundaryStateC
         render();
         publishBoundaryState();
     }
-    function deleteSelection() {
-        const removals = new Set((selected.size ? [...selected] : [active]).filter(item => item && item.type !== "boundary"));
+    // Match marquee and lasso eligibility. Hidden boundaries retain their selection.
+    function selectOverlays(invert = false) {
+        const visibleBoundaries = [...boundaries.values()].filter(isBoundaryVisible);
+        for (const item of [...items,...visibleBoundaries]) {
+            if (invert && selected.has(item)) selected.delete(item);
+            else selected.add(item);
+        }
+        render();
+        publishBoundaryState();
+    }
+
+    // Drawn overlays belong to this viewport. Registered boundaries belong to the app.
+    function deleteDrawings(candidates) {
+        const removals = new Set(candidates.filter(item => item && item.type !== "boundary"));
+        if (!removals.size) return;
         for (let i=items.length-1;i>=0;i--) if (removals.has(items[i])) items.splice(i,1);
         if (removals.has(active)) active = undefined;
         if (removals.has(hovered)) hovered = undefined;
+        if (gesture?.initial?.some(([item]) => removals.has(item)) || removals.has(gesture?.item)) gesture = undefined;
         for (const item of removals) selected.delete(item);
         render();
+    }
+
+    function deleteSelection() {
+        deleteDrawings(selected.size ? [...selected] : [active]);
     }
 
     function geometry(item) {
@@ -599,6 +618,12 @@ function createImageOverlays(svg, viewport, picture, panActive, onBoundaryStateC
 
     return {
         render, clearSelection, deleteSelection, activateSelected, setBoundaries, setBoundaryState, getBoundaryState:boundaryState,
+        selectAll:() => selectOverlays(),
+        invertSelection:() => selectOverlays(true),
+        deleteSelected:() => deleteDrawings([...selected]),
+        deleteAll:() => deleteDrawings(items),
+        canDeleteSelected:() => [...selected].some(item => item.type !== "boundary"),
+        canDeleteAll:() => items.length > 0,
         setBoundariesVisible(visible) {
             const next = Boolean(visible);
             if (next === boundariesVisible) return;

@@ -63,7 +63,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
                 </div>
             </div>
         </div>
-        <div class="image-context-menu" role="menu" aria-label="Image actions" hidden></div>`;
+        <div class="image-context-menu menu-popup" role="menu" aria-label="Image actions" hidden></div>`;
     parent.append(root);
     const find = selector => root.querySelector(selector);
     const scroll = find(".image-viewport-scroll");
@@ -88,9 +88,17 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     const drawTools = [["line","Line","toolbar-line"],["rect","Rectangle","toolbar-rectangle"],["circle","Circle","toolbar-circle"],
         ["polygon","Polygon","toolbar-polygon"],["point","Point","toolbar-point"],["square","Square","toolbar-square"]];
     const contextMenu = find(".image-context-menu");
+    // Keep the flyout beside its parent popup so it can extend beyond the menu bounds.
+    const contextSubmenu = document.createElement("div");
+    contextSubmenu.className = "image-context-menu menu-popup";
+    contextSubmenu.setAttribute("role","menu");
+    contextSubmenu.hidden = true;
+    contextMenu.after(contextSubmenu);
+    let submenuTrigger = null;
     const maskButton = find('[data-action="mask"]');
     let contextActions = options.contextActions;
     let maskURL;
+    let maskPNG;
     let maskRevision = 0;
     let maskEnabled = true;
     let maskToolVisible = true;
@@ -196,9 +204,10 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         focusFromPointer();
     });
 
-    function replaceMask(url) {
+    function replaceMask(url, png) {
         const previous = maskURL;
         maskURL = url;
+        maskPNG = png;
         updateMask();
         if (previous) URL.revokeObjectURL(previous);
     }
@@ -221,7 +230,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             if (mask.naturalWidth !== size[0] || mask.naturalHeight !== size[1]) {
                 throw new RangeError("Mask dimensions must match the source image.");
             }
-            replaceMask(url);
+            replaceMask(url,png);
             return true;
         } finally {
             if (maskURL !== url) URL.revokeObjectURL(url);
@@ -392,7 +401,14 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         syncCursor();
     }
 
+    function closeSubmenu() {
+        submenuTrigger?.setAttribute("aria-expanded","false");
+        submenuTrigger = null;
+        contextSubmenu.hidden = true;
+    }
+
     function closeContext(restoreFocus = false) {
+        closeSubmenu();
         contextMenu.hidden = true;
         if (restoreFocus) focusFromPointer();
     }
@@ -412,18 +428,19 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             imagePoint:point && point.every((value,index) => value >= 0 && value < size[index]) ? point : null
         };
         const sections = [
-            ["Image", [["Properties", () => onAction("properties")], ["Metadata", () => onAction("metadata")],
-                ...(maskURL ? [[maskEnabled ? "Hide mask" : "Show mask",toggleMask]] : [])]],
+            ["Image", []],
             ["View", [["Fit image", () => setZoom(scale,true)], ["Actual size", () => setZoom(1,false)],
                 [toolbar.parentElement === body ? "Dock toolbar above viewport" : "Place toolbar on image",
                     () => setToolbarPlacement(toolbar.parentElement === body ? "docked" : "overlay")],
-                [pan ? "Disable pan" : "Enable pan", () => panButton.click()]]],
-            ["Selection", [...selectTools.map(([value,label]) => [label, () => chooseTool(value)]),
-                ["Clear overlay selection", roi.clearSelection], ["Activate selected overlay", roi.activateSelected],
-                ["Delete selected or active overlay", roi.deleteSelection]]],
-            ["Drawing", drawTools.map(([value,label]) => [label, () => chooseTool(value)])],
-            ["Decorations", decorationTools.map(([value,label]) =>
-                [`${decorations[value] ? "Hide" : "Show"} ${label.toLowerCase()}`, () => toggleDecoration(value)])],
+                [pan ? "Disable pan" : "Enable pan", () => panButton.click()],
+                ...(maskURL ? [[maskEnabled ? "Hide mask" : "Show mask",toggleMask]] : []),
+                ...decorationTools.map(([value,label]) =>
+                    [`${decorations[value] ? "Hide" : "Show"} ${label.toLowerCase()}`, () => toggleDecoration(value)])]],
+            ["Select", selectTools.map(([value,label]) => [label, () => chooseTool(value)])],
+            ["Draw", drawTools.map(([value,label]) => [label, () => chooseTool(value)])],
+            ["Overlays", [["Select all",roi.selectAll], ["Deselect all",roi.clearSelection],
+                ["Invert selection",roi.invertSelection], ["Delete selected",roi.deleteSelected,roi.canDeleteSelected()],
+                ["Delete all",roi.deleteAll,roi.canDeleteAll()]]],
             ["Channel display", [
                 ...(compositeAvailable ? [[composite ? "Show single channel" : "Show composite (⌘⇧M)",
                     () => setComposite(!composite)]] : []),
@@ -435,47 +452,108 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         const contributions = typeof contextActions === "function" ? contextActions(context) : contextActions;
         for (const { label,run,section = "Actions",enabled = true,visible = true } of contributions ?? []) {
             if (!visible) continue;
-            let group = sections.find(([title]) => title === section);
+            // Keep contributions targeting the previous built-in group names in their corresponding flyouts.
+            const titleForSection = { Selection:"Select", Drawing:"Draw", Decorations:"View" };
+            const target = Object.hasOwn(titleForSection,section) ? titleForSection[section] : section;
+            let group = sections.find(([title]) => title === target);
             if (!group) {
-                group = [section,[]];
+                group = [target,[]];
                 sections.push(group);
             }
             group[1].push([label,() => run(context),enabled]);
         }
-        contextMenu.replaceChildren(...sections.map(([title,actions],index) => {
-            const group = document.createElement("details");
-            const summary = document.createElement("summary");
-            summary.textContent = title;
-            group.open = index === 0;
-            group.append(summary,...actions.map(([label,run,enabled = true]) => {
-                const button = document.createElement("button");
-                button.type = "button";
-                button.disabled = !enabled;
-                button.textContent = label;
-                button.addEventListener("click", () => { closeContext(true); run(); });
-                return button;
-            }));
-            return group;
-        }));
+        closeSubmenu();
+        // Keep image information directly accessible at the bottom of the menu.
+        const [,imageActions] = sections[0];
+        const command = ([label,run,enabled = true]) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.setAttribute("role","menuitem");
+            button.disabled = !enabled;
+            button.textContent = label;
+            button.addEventListener("click", () => { closeContext(true); run(); });
+            return button;
+        };
+        const direct = [...imageActions,
+            ...output.menuActions,
+            ["Properties", () => onAction("properties")],
+            ["Metadata", () => onAction("metadata")]
+        ].map(command);
+        for (const button of direct) {
+            button.addEventListener("pointerenter", event => {
+                if (event.pointerType !== "touch") closeSubmenu();
+            });
+        }
+        const branches = sections.slice(1).map(([title,actions]) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.setAttribute("role","menuitem");
+            button.setAttribute("aria-haspopup","menu");
+            button.setAttribute("aria-expanded","false");
+            button.textContent = title;
+            const show = focus => {
+                if (submenuTrigger !== button) {
+                    closeSubmenu();
+                    submenuTrigger = button;
+                    button.setAttribute("aria-expanded","true");
+                    contextSubmenu.setAttribute("aria-label",title);
+                    contextSubmenu.replaceChildren(...actions.map(command));
+                    contextSubmenu.hidden = false;
+                    // Overlap the parent border so the pointer can cross without a gap.
+                    const bounds = contextMenu.getBoundingClientRect();
+                    const right = bounds.right - 1;
+                    const x = right + contextSubmenu.offsetWidth <= document.documentElement.clientWidth
+                        ? right : bounds.left - contextSubmenu.offsetWidth + 1;
+                    positionPopup(contextSubmenu,x,button.getBoundingClientRect().top);
+                }
+                if (focus) contextSubmenu.querySelector("button:not(:disabled)")?.focus();
+            };
+            button.addEventListener("pointerenter", event => {
+                if (event.pointerType !== "touch") show(false);
+            });
+            button.addEventListener("click", () => show(true));
+            button.addEventListener("keydown", event => {
+                if (event.key !== "ArrowRight") return;
+                event.preventDefault();
+                show(true);
+            });
+            return button;
+        });
+        contextMenu.replaceChildren(...branches,...direct);
         const rect = scroll.getBoundingClientRect();
         contextMenu.hidden = false;
-        const x = event.clientX || rect.left + 12;
-        const y = event.clientY || rect.top + 12;
-        contextMenu.style.left = `${Math.max(0,Math.min(x,innerWidth-contextMenu.offsetWidth))}px`;
-        contextMenu.style.top = `${Math.max(0,Math.min(y,innerHeight-contextMenu.offsetHeight))}px`;
-        contextMenu.querySelector("button").focus();
+        positionPopup(contextMenu,event.clientX || rect.left + 12,event.clientY || rect.top + 12);
+        contextMenu.querySelector("button:not(:disabled)")?.focus();
     });
-    contextMenu.addEventListener("keydown", event => {
-        if (event.key === "Escape") { event.preventDefault(); closeContext(true); }
-        if (!["ArrowUp","ArrowDown"].includes(event.key)) return;
-        const buttons = Array.from(contextMenu.querySelectorAll("summary, details[open] button:not(:disabled)"));
-        const index = buttons.indexOf(document.activeElement);
-        buttons[(index + buttons.length + (event.key === "ArrowUp" ? -1 : 1)) % buttons.length].focus();
-        event.preventDefault();
-    });
-    document.addEventListener("pointerdown", event => {
-        if (!contextMenu.contains(event.target)) closeContext();
-    });
+
+    // Keep arrow navigation in the focused popup and return to the trigger on Left or Escape.
+    for (const popup of [contextMenu,contextSubmenu]) {
+        popup.addEventListener("keydown", event => {
+            const inSubmenu = popup === contextSubmenu;
+            if (inSubmenu && ["ArrowLeft","Escape"].includes(event.key)) {
+                const trigger = submenuTrigger;
+                closeSubmenu();
+                trigger?.focus();
+            } else if (event.key === "Escape") {
+                closeContext(true);
+            } else if (["ArrowUp","ArrowDown","Home","End"].includes(event.key)) {
+                const buttons = Array.from(popup.querySelectorAll("button:not(:disabled)"));
+                const index = buttons.indexOf(document.activeElement);
+                const next = event.key === "Home" ? buttons[0] : event.key === "End" ? buttons.at(-1)
+                    : buttons[(index + buttons.length + (event.key === "ArrowUp" ? -1 : 1)) % buttons.length];
+                if (!inSubmenu) closeSubmenu();
+                next?.focus();
+            } else return;
+            event.preventDefault();
+            event.stopPropagation();
+        });
+    }
+    function dismissContext(event) {
+        if (contextMenu.hidden) return;
+        if (!contextMenu.contains(event.target) && !contextSubmenu.contains(event.target)) closeContext();
+    }
+    document.addEventListener("pointerdown",dismissContext);
+    document.addEventListener("focusin",dismissContext);
 
     // Move the existing toolbar so its controls and listeners survive a placement change.
     function setToolbarPlacement(placement) {
@@ -489,6 +567,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     function updateIndicator() {
         const floatingToolbar = toolbar.parentElement === body;
         toolbar.hidden = floatingToolbar && image.hidden;
+        output.setVisible(!image.hidden);
         overlays.hidden = image.hidden;
         topInfo.hidden = image.hidden;
         bottomInfo.hidden = image.hidden || !decorations.info;
@@ -879,6 +958,28 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         }
     }
 
+    // Resolve visibility from the displayed decorations, including unavailable
+    // calibration or colorbar data. Omitted output options follow the viewport.
+    function exportDecorations(included = {}) {
+        const entry = (key, label, element) => ({
+            label, element, visible:included[key] !== false && !overlays.hidden && !element.hidden
+        });
+        return {
+            indicator:entry("indicator","Viewport indicator",map),
+            colorbar:{ ...entry("colorbar","Colorbar",colorbar), colors:frame.colorbar?.colors },
+            scale:entry("scale","Scale bar",scaleBar)
+        };
+    }
+
+    const output = createSVGOutput(toolbar,(outputSize,physicalScale,included) => viewportSVG(image,scroll,frame,size,
+        [...layers.values(),drawingLayer],maskEnabled ? maskPNG : undefined,outputSize,physicalScale,
+        exportDecorations(included)),{
+        ...options,
+        getExportSize:() => viewportExportBounds(image,scroll,frame,size),
+        lockExportAspectRatio:() => true,
+        exportDecorations
+    },"image");
+    output.setVisible(false);
     setImageRendering(options.imageRendering ?? "auto");
     syncCursor();
     decorationGroup.update(decorationTool,decorations[decorationTool]);
@@ -889,6 +990,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     });
     return {
         decorations, setDecoration, setDecorationStyle, calibration,
+        toSVG:output.toSVG, copySVG:output.copySVG, exportSVG:output.exportSVG, exportGraphic:output.exportGraphic,
         setToolbarPlacement, setImageRendering, getView, setView, setLayer, setComposite, setMask, setMaskVisible,
         get maskVisible() { return Boolean(maskURL && maskEnabled); },
         setContextActions(actions) {
