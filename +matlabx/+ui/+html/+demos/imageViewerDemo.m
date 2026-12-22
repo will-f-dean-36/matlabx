@@ -1,8 +1,8 @@
 function fig = imageViewerDemo(files,options)
 %IMAGEVIEWERDEMO Explore an HTML-backed image viewer in a MATLAB figure.
-%   FIG = IMAGEVIEWERDEMO() starts with an empty viewer. Use File > Open
-%   Images to load one or more files. FIG = IMAGEVIEWERDEMO(FILES) also
-%   accepts paths to load at startup. Use File > Save Image As to write
+%   FIG = IMAGEVIEWERDEMO() opens MATLAB's rice.png with a threshold mask.
+%   Use File > Open Images to load more files. FIG = IMAGEVIEWERDEMO(FILES)
+%   opens the supplied paths instead. Use File > Save Image As to write
 %   the selected image to PNG. The plot shows the selected image's source
 %   intensity histogram or generated data in polar, scatter, and violin
 %   plots. Display adjustments affect only the image preview.
@@ -30,6 +30,8 @@ function fig = imageViewerDemo(files,options)
     end
 
     % Retain the file list and the PNG bytes for the current selection.
+    % Remember the bundled image path so its mask also loads on reselection.
+    ricePath = fullfile(string(matlabroot),"toolbox","images","imdata","rice.png");
     paths = strings(0,1);
     selected = 0;
     png = uint8([]);
@@ -62,7 +64,9 @@ function fig = imageViewerDemo(files,options)
     fig.DeleteFcn = @(~,~) closeViewer();
     publish(emptyFileState());
 
-    if ~isempty(files)
+    if isempty(files) && isfile(ricePath)
+        addImages(ricePath);
+    elseif ~isempty(files)
         addImages(files);
     end
 
@@ -180,6 +184,10 @@ function fig = imageViewerDemo(files,options)
             data.CanComposite = canComposite();
             [raw,preview] = readFilePreview([1 1 1],struct());
             png = preview.PNG;
+            if path == ricePath
+                % A global intensity cutoff leaves foreground rice pixels visible.
+                data.MaskPNG = matlabx.ui.html.encodeMask(raw > mean(raw(:)));
+            end
             data.Colorbar = preview.Colorbar;
             data.Histogram = preview.Histogram;
             data.DisplayHistogram = preview.DisplayHistogram;
@@ -433,7 +441,7 @@ end
 
 function data = emptyFileState()
 %EMPTYFILESTATE Keep a consistent image payload for loading and error states.
-    data = struct('ImagePNG',"",'Dimensions',[],'Message',"",'Histogram',[], ...
+    data = struct('ImagePNG',"",'MaskPNG',"",'Dimensions',[],'Message',"",'Histogram',[], ...
         'PlaneCounts',[],'CanComposite',false,'Colorbar',[],'Token',0,'Channels',[],'Metadata',{{}},'Properties',{{}},'Calibration',[],'DisplayHistogram',[]);
 end
 

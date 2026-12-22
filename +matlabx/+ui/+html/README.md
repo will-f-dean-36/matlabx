@@ -10,6 +10,10 @@ fig = matlabx.ui.html.demos.imageViewerDemo();
 fig = matlabx.ui.html.demos.imageViewerDemo("data.tif",Theme="midnight");
 ```
 
+The default demo opens MATLAB's `rice.png` with a threshold mask enabled.
+Toggle it with the mask toolbar button or the viewport's **View** submenu
+to compare masked and unmasked copy and export.
+
 ## Load the shared components
 
 Pass trusted app markup and source to `matlabx.ui.html.document`. Markup is a
@@ -225,7 +229,8 @@ receives `{revision}` and returns Plotly `traces`, `layout`, and optional
 Both `createImageViewport` and `createPlotHost` return an asynchronous
 `toSVG()` method for collecting SVG markup directly. The image viewport
 exports the visible image area at source-pixel dimensions. The displayed
-PNG and any enabled mask are embedded, and visible SVG layers and ROIs
+PNG is embedded in the SVG. With a mask enabled, the image pixels are
+composited against black before embedding. Visible SVG layers and ROIs
 remain vector geometry. The pen preview, resize handles, and viewport
 chrome are excluded. A reduced preview exports the currently displayed
 pixels at their source extent. The plot host exports the completed plot

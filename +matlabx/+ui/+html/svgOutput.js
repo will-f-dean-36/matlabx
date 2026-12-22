@@ -332,7 +332,7 @@ function viewportExportBounds(picture, scroll, frame, size) {
     return { x,y,w,h,width:Math.max(1,Math.round(w)),height:Math.max(1,Math.round(h)) };
 }
 
-function viewportSVG(picture, scroll, frame, size, layers, maskPNG, outputSize, physicalScale, decorations) {
+async function viewportSVG(picture, scroll, frame, size, layers, maskPNG, outputSize, physicalScale, decorations) {
     const bounds = viewportExportBounds(picture,scroll,frame,size);
     const { x,y,w,h } = bounds;
     const output = outputSize ?? bounds;
@@ -349,23 +349,9 @@ function viewportSVG(picture, scroll, frame, size, layers, maskPNG, outputSize, 
     const xlink = "http://www.w3.org/1999/xlink";
     const svg = node("svg",{ width:output.width,height:output.height,viewBox:`${x} ${y} ${w} ${h}`,overflow:"hidden" });
     svg.setAttributeNS("http://www.w3.org/2000/xmlns/","xmlns:xlink",xlink);
-    function embeddedImage(png) {
-        const href = `data:image/png;base64,${png}`;
-        const image = node("image",{ width,height,href,preserveAspectRatio:"none" });
-        // Older SVG importers look for the image source in the XLink namespace.
-        image.setAttributeNS(xlink,"xlink:href",href);
-        return image;
-    }
-    const pixels = embeddedImage(frame.png);
-    pixels.style.imageRendering = getComputedStyle(picture).imageRendering;
-    if (maskPNG) {
-        const mask = node("mask",{ id:"viewport-output-mask",maskUnits:"userSpaceOnUse",x:0,y:0,width,height,"mask-type":"alpha" });
-        mask.append(embeddedImage(maskPNG));
-        const defs = node("defs",{});
-        defs.append(mask);
-        svg.append(defs);
-        pixels.setAttribute("mask","url(#viewport-output-mask)");
-    }
+    const imageRendering = getComputedStyle(picture).imageRendering;
+    const pixels = node("image",{ width,height,preserveAspectRatio:"none" });
+    pixels.style.imageRendering = imageRendering;
     svg.append(pixels);
 
     // Snapshot visual styles that normally come from the workspace CSS.
@@ -399,7 +385,48 @@ function viewportSVG(picture, scroll, frame, size, layers, maskPNG, outputSize, 
         svg.append(copy);
     }
     appendViewportDecorations(svg,node,picture,width,physicalScale === undefined ? undefined : styleScale,decorations);
+    let href = `data:image/png;base64,${frame.png}`;
+    if (maskPNG) {
+        // Bake alpha against the viewport's black backing. SVG importers can
+        // interpret an embedded alpha mask as luminance and lose the whole image.
+        // Only the image raster is composited. The overlay snapshot stays vector.
+        const crop = {
+            x:Math.max(0,Math.floor(x)), y:Math.max(0,Math.floor(y)),
+            right:Math.min(width,Math.ceil(x+w)), bottom:Math.min(height,Math.ceil(y+h))
+        };
+        href = await maskedViewportPNG(href,maskPNG,width,height,crop,imageRendering);
+        for (const [key,value] of Object.entries({
+            x:crop.x,y:crop.y,width:crop.right-crop.x,height:crop.bottom-crop.y
+        })) pixels.setAttribute(key,value);
+    }
+    pixels.setAttribute("href",href);
+    // Older SVG importers look for the image source in the XLink namespace.
+    pixels.setAttributeNS(xlink,"xlink:href",href);
     return new XMLSerializer().serializeToString(svg);
+}
+
+// Composite the visible source pixels at native mask resolution.
+async function maskedViewportPNG(href, maskPNG, width, height, crop, imageRendering) {
+    const source = new Image();
+    const mask = new Image();
+    source.src = href;
+    mask.src = `data:image/png;base64,${maskPNG}`;
+    await Promise.all([source.decode(),mask.decode()]);
+    const canvas = document.createElement("canvas");
+    canvas.width = crop.right-crop.x;
+    canvas.height = crop.bottom-crop.y;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not render the masked image.");
+    context.imageSmoothingEnabled = imageRendering !== "pixelated";
+    context.drawImage(source,-crop.x,-crop.y,width,height);
+    context.globalCompositeOperation = "destination-in";
+    context.drawImage(mask,-crop.x,-crop.y);
+    context.globalCompositeOperation = "destination-over";
+    context.fillStyle = "#000";
+    context.fillRect(0,0,canvas.width,canvas.height);
+    const png = canvas.toDataURL("image/png");
+    if (png === "data:,") throw new Error("The masked image is too large to export.");
+    return png;
 }
 
 // Translate the visible HTML decorations into SVG primitives in image coordinates.

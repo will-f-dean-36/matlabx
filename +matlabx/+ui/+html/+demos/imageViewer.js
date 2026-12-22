@@ -130,8 +130,13 @@ function setup(htmlComponent) {
             viewport.setCompositeAvailable(preview.canComposite);
             viewport.updateNavigation(preview.dimensions?.length ? preview.dimensions : [1, 1, 1],
                 Boolean(preview.dimensions?.length), [1, 1, 1]);
-            return viewport.showImage(preview).then(state => {
+            return viewport.showImage(preview).then(async state => {
                 if (state === "stale" || filePreview !== preview) return state;
+                // Register the mask only once the image source dimensions are available.
+                if (state === "ready" && preview.maskPNG) {
+                    await viewport.setMask(preview.maskPNG);
+                    if (filePreview !== preview) return "stale";
+                }
                 lastDisplay = { indices: [1, 1, 1], histogram: preview.histogram, colorbar: preview.colorbar,
                     limits: preview.colorbar?.limits, revision: 0, plotHistogram: preview.plotHistogram };
                 return state;
@@ -310,7 +315,7 @@ function setup(htmlComponent) {
         byId("count").textContent = `${data.Files.length} ${data.Files.length === 1 ? "image" : "images"}`;
         shell.menuBar.setItem("save",{ enabled:Boolean(data.ImagePNG) });
         const preview = {
-            png: data.ImagePNG, name, message: data.Message || "Open images from the File menu.",
+            png: data.ImagePNG, maskPNG: data.MaskPNG, name, message: data.Message || "Open images from the File menu.",
             token: data.Token, file: data.Selected,
             dimensions: data.PlaneCounts, indices: [1, 1, 1], colorbar: data.Colorbar,
             type: info?.Type, channel: info?.Name, integer: info?.Integer, histogram: data.DisplayHistogram,
