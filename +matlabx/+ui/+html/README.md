@@ -382,11 +382,19 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   contours or holes, which use even-odd fill. Registering a new list
   replaces the geometry, keeps state for matching IDs, and clears it for
   removed IDs. Loading a different file clears the registrations.
-- Boundaries participate in click activation, modifier-click selection,
-  marquee, and lasso. `options.onBoundaryStateChange({activeID, selectedIDs})`
+- By default, clicking an overlay selects it, Shift-click toggles it, and
+  clicking the background clears the selection. A single selected drawing
+  shows resize handles. Pass `separateActiveState: true` to
+  `createImageViewport` to restore independent activation on normal click
+  and selection on modifier-click. Use `viewport.roi.setSeparateActiveState(enabled)`
+  to change the setting at runtime. The `activateOnSelection` style option
+  applies in separate-state mode.
+- Boundaries participate in click selection or activation, marquee,
+  and lasso. `options.onBoundaryStateChange({activeID, selectedIDs})`
   reports user changes, and `viewport.roi.setBoundaryState(state)` applies
   app state silently. `getBoundaryState()` returns the current registered
-  state. Hide the collection with `setBoundariesVisible(false)` or an
+  state. `activeID` is always null in the default mode. Hide the collection
+  with `setBoundariesVisible(false)` or an
   individual record with `visible: false`. Hidden boundaries retain their
   state and are excluded from hits and area selection. The built-in tools
   cannot move, resize, or delete registered boundaries.
@@ -566,8 +574,10 @@ decorations from a programmatic export, pass a `decorations` record in
 the export settings, for example `{indicator: false, colorbar: false, scale: false}`.
 Hidden decorations are excluded from copy and export.
 
-The demo has example histogram, scatter, violin/swarm, and polar histogram
-specification providers. Each app supplies its own plot specifications and data.
+Run `matlabx.ui.html.demos.plotViewerDemo()` to explore histogram,
+scatter, violin/swarm, and polar histogram examples in a standalone plot
+workspace. Its histogram uses generated samples. Each app supplies its own
+plot specifications and data.
 
 ## Display controls, log and themes
 

@@ -41,7 +41,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             <div data-group="selection"></div>
             <div data-group="drawing"></div>
             <div data-group="decorations"></div>
-            <button type="button" data-action="mask" class="viewport-icon-button" aria-label="Mask" aria-pressed="false" hidden><span data-icon="toolbar-mask" aria-hidden="true"></span></button>
+            <button type="button" data-action="mask" class="viewport-icon-button" aria-label="Mask" aria-pressed="false" disabled><span data-icon="toolbar-mask" aria-hidden="true"></span></button>
         </div>
         <output class="image-viewport-top-info" hidden></output>
         <div class="image-viewport-body">
@@ -52,7 +52,6 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
                 </div>
             </div>
             <p class="image-viewport-message" role="status"></p>
-            <output class="image-viewport-bottom-info" hidden></output>
             <div class="image-viewport-overlays" hidden>
                 <div class="image-viewport-map" aria-hidden="true">
                     <div class="image-viewport-bounds"><div class="image-viewport-visible"></div></div>
@@ -66,6 +65,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
                 </div>
             </div>
         </div>
+        <output class="image-viewport-bottom-info" hidden></output>
         <div class="image-context-menu menu-popup" role="menu" aria-label="Image actions" hidden></div>`;
     parent.append(root);
     const find = selector => root.querySelector(selector);
@@ -142,7 +142,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     let lookupTimer;
     const coordinates = [1, 1, 1];
     const counts = [1, 1, 1];
-    const roi = createImageOverlays(drawingLayer,scroll,() => surface,() => pan || space,options.onBoundaryStateChange,signal);
+    const roi = createImageOverlays(drawingLayer,scroll,() => surface,() => pan || space,options.onBoundaryStateChange,signal,
+        { separateActiveState:options.separateActiveState });
     let publishedView;
     let viewFrame;
 
@@ -210,8 +211,9 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         const shown = Boolean(maskURL && maskEnabled);
         // Apply alpha only to the displayed image. ROI and layer geometry stay in source space.
         surface.style.maskImage = shown ? `url("${maskURL}")` : "";
-        maskButton.hidden = !maskURL || !maskToolVisible;
-        maskButton.title = shown ? "Hide mask" : "Show mask";
+        maskButton.hidden = !maskToolVisible;
+        maskButton.disabled = !maskURL;
+        maskButton.title = !maskURL ? "No mask available" : shown ? "Hide mask" : "Show mask";
         maskButton.setAttribute("aria-pressed",shown);
         if (refresh) updateIndicator();
     }
@@ -328,9 +330,14 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
                 positionPopup(menu,bounds.left,above ? bounds.top-menu.offsetHeight : bounds.bottom);
             }
         }
-        function use(item) {
+        function setCurrent(item) {
+            if (item === current) return;
             current = item;
             paint(primary,item,false);
+        }
+
+        function use(item) {
+            setCurrent(item);
             open(false);
             apply(item[0]);
             focusFromPointer();
@@ -367,10 +374,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             close: () => open(false),
             update(value, pressed) {
                 const item = tools.find(entry => entry[0] === value);
-                if (item) {
-                    current = item;
-                    paint(primary,item,false);
-                }
+                if (item) setCurrent(item);
                 primary.setAttribute("aria-pressed",pressed);
             }
         };
@@ -381,8 +385,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     const viewGroup = toolGroup(find('[data-group="view"]'),"Zoom presets",
         [["fit","Fit image","toolbar-fit-image"],["actual","Actual size","toolbar-actual-size"]],
         value => setZoom(value === "fit" ? scale : 1,value === "fit"));
-    const selectGroup = toolGroup(find('[data-group="selection"]'),"Selection tools",selectTools,chooseTool);
-    const drawGroup = toolGroup(find('[data-group="drawing"]'),"Drawing tools",drawTools,chooseTool);
+    const selectGroup = toolGroup(find('[data-group="selection"]'),"Selection tools",selectTools,toggleTool);
+    const drawGroup = toolGroup(find('[data-group="drawing"]'),"Drawing tools",drawTools,toggleTool);
     const decorationTools = [["colorbar","Colorbar","toolbar-colorbar"],["info","Pixel Info","toolbar-pixel-info"],
         ["indicator","Viewport indicator","toolbar-viewport-indicator"],["scale","Scale bar","toolbar-scale-bar"]];
     // Decorations can be enabled independently, so each gets its own toggle.
@@ -393,6 +397,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         button.title = label;
         button.setAttribute("aria-label",label);
         button.setAttribute("aria-pressed",decorations[name]);
+        if (name === "scale") button.disabled = true;
         const artwork = document.createElement("span");
         artwork.setAttribute("aria-hidden","true");
         setHTMLIcon(artwork,icon);
@@ -433,15 +438,18 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function calibration() {
-        if (decorationStyle.pixelSize > 0 && decorationStyle.pixelUnit) {
+        if (Number.isFinite(decorationStyle.pixelSize) && decorationStyle.pixelSize > 0 &&
+            typeof decorationStyle.pixelUnit === "string" && decorationStyle.pixelUnit.trim()) {
             return { Value: decorationStyle.pixelSize, Unit: decorationStyle.pixelUnit };
         }
-        return frame.calibration;
+        const data = frame.calibration;
+        return Number.isFinite(data?.Value) && data.Value > 0 &&
+            typeof data.Unit === "string" && data.Unit.trim() ? data : undefined;
     }
 
     function updateScaleBar(visibleWidth) {
         const calibrationData = calibration();
-        scaleBar.hidden = !decorations.scale || !calibrationData?.Value || !calibrationData.Unit;
+        scaleBar.hidden = !decorations.scale || !calibrationData;
         if (scaleBar.hidden) return;
         const available = Math.max(0, Math.min(150, visibleWidth * 0.35));
         const maxLength = available / scale * calibrationData.Value;
@@ -460,6 +468,10 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         pan = false;
         roi.setMode(value);
         syncCursor();
+    }
+
+    function toggleTool(value) {
+        chooseTool(!pan && activeTool === value ? "select" : value);
     }
 
     function closeSubmenu() {
@@ -701,11 +713,14 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         toolbar.hidden = floatingToolbar && surface.hidden;
         output.setVisible(!surface.hidden);
         if (adjustButton) adjustButton.disabled = surface.hidden;
+        decorationButtons.get("scale").disabled = surface.hidden || !calibration();
         toolbarStrip.refresh();
         overlays.hidden = surface.hidden;
         topInfo.hidden = surface.hidden;
         bottomInfo.hidden = surface.hidden || !decorations.info;
-        map.hidden = !decorations.indicator;
+        // Compare against the pane's fit scale before scrollbars reduce its visible area.
+        const fitScale = Math.min(body.clientWidth / size[0], body.clientHeight / size[1]);
+        map.hidden = !decorations.indicator || fit || scale <= fitScale;
         if (overlays.hidden) {
             publishedView = undefined;
             return;
@@ -920,7 +935,9 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             lasso: "Drag around overlays · Shift to add"
         };
         const hint = pan || space ? "Click and drag to pan" : hints[activeTool];
-        bottomInfo.value = [position, `Zoom ${Math.round(100 * scale)}%`, hint].filter(Boolean).join(" · ");
+        const percentage = `${Math.round(100 * scale)}%`;
+        const zoom = fit ? `Fit · ${percentage}` : `Zoom ${percentage}`;
+        bottomInfo.value = [position, zoom, hint].filter(Boolean).join(" · ");
     }
 
     function updateNavigation(dimensions, enabled, indices = coordinates) {

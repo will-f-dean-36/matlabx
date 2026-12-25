@@ -1,0 +1,71 @@
+<!doctype html>
+<!--
+matlabx - MATLAB utilities for app building, image display, and analysis.
+Copyright (C) 2026 William Dean
+
+This program is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation; either version 2 of the License, or (at your option)
+any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+details.
+
+You should have received a copy of the GNU General Public License along
+with this program. If not, see <https://www.gnu.org/licenses/>.
+-->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HTML Plot Viewer</title>
+</head>
+<body>
+    <nav class="menu-bar"></nav>
+    <header class="header">
+        <strong>Plot Viewer</strong>
+        <div class="layout-controls" role="group" aria-label="Pane layout"></div>
+    </header>
+    <main class="workspace">
+        <div class="views" id="views"></div>
+        <template id="pane-template">
+            <section class="content-pane">
+                <div class="pane-bar">
+                    <select data-content aria-label="Pane content">
+                        <option value="histogram">Histogram</option>
+                        <option value="polar">Polar Histogram</option>
+                        <option value="scatter">Scatter</option>
+                        <option value="violin">Violin + Swarm</option>
+                    </select>
+                </div>
+                <section class="plot-view" aria-label="Plot"></section>
+            </section>
+        </template>
+        <div class="sidebar-resizer" data-resize-side="right" role="separator" aria-label="Resize right sidebar" aria-orientation="vertical" tabindex="0"></div>
+        <aside id="histogram-panel" class="panel right-panel">
+            <h2>Histogram</h2>
+            <div class="plot-controls"></div>
+        </aside>
+        <aside id="polar-panel" class="panel right-panel" hidden>
+            <h2>Polar Histogram</h2>
+            <div class="plot-controls"></div>
+        </aside>
+        <aside id="scatter-panel" class="panel right-panel" hidden>
+            <h2>Scatter</h2>
+            <div class="plot-controls"></div>
+        </aside>
+        <aside id="violin-panel" class="panel right-panel" hidden>
+            <h2>Violin + Swarm</h2>
+            <div class="plot-controls"></div>
+        </aside>
+        <nav class="rail" data-rail="right" aria-label="Right panels">
+            <button class="rail-button" aria-label="Histogram" title="Histogram" aria-expanded="true" aria-controls="histogram-panel"><span data-icon="histogram"></span></button>
+            <button class="rail-button" aria-label="Polar Histogram" title="Polar Histogram" aria-expanded="false" aria-controls="polar-panel"><span data-icon="polar"></span></button>
+            <button class="rail-button" aria-label="Scatter" title="Scatter" aria-expanded="false" aria-controls="scatter-panel"><span data-icon="scatter"></span></button>
+            <button class="rail-button" aria-label="Violin and Swarm" title="Violin + Swarm" aria-expanded="false" aria-controls="violin-panel"><span data-icon="swarm"></span></button>
+        </nav>
+    </main>
+</body>
+</html>

@@ -26,7 +26,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
     <nav class="menu-bar"></nav>
     <header class="header">
         <strong>Image Viewer</strong>
-        <div class="layout-controls" role="group" aria-label="Pane layout"></div>
+        <div class="layout-controls" hidden></div>
     </header>
     <main class="workspace">
         <nav class="rail" data-rail="left" aria-label="Left panels">
@@ -45,18 +45,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
         <div class="sidebar-resizer" data-resize-side="left" role="separator" aria-label="Resize left sidebar" aria-orientation="vertical" tabindex="0"></div>
         <div class="views" id="views"></div>
         <template id="pane-template">
-            <section class="content-pane">
-                <div class="pane-bar">
-                    <select data-content aria-label="Pane content">
-                        <option value="image">Image</option>
-                        <option value="histogram">Image histogram</option>
-                        <option value="polar">Polar Histogram</option>
-                        <option value="scatter">Scatter</option>
-                        <option value="violin">Violin + Swarm</option>
-                    </select>
-                </div>
+            <section class="content-pane image-pane">
                 <div class="image-host"></div>
-                <section class="plot-view" aria-label="Plot" hidden></section>
             </section>
         </template>
         <div class="sidebar-resizer" data-resize-side="right" role="separator" aria-label="Resize right sidebar" aria-orientation="vertical" tabindex="0"></div>
@@ -85,7 +75,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
                         <label for="overlay-handle-border">Handle border</label><input id="overlay-handle-border" type="color" value="#000000">
                     </div>
                 </details>
-                <label class="overlay-check"><input id="overlay-activate" type="checkbox"> Activate on selection</label>
+                <label class="overlay-check"><input id="overlay-separate-active" type="checkbox"> Separate active state</label>
+                <label class="overlay-check" hidden><input id="overlay-activate" type="checkbox"> Activate on selection</label>
                 <details>
                     <summary>Selected style</summary>
                     <div class="style-fields">
@@ -135,33 +126,13 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
                 <label for="info-size">Text size (px)</label><input id="info-size" type="number" min="8" max="24" value="12">
                 <label for="info-color">Text color</label><input id="info-color" type="color" value="#ffffff">
                 <label for="info-background">Background color</label><input id="info-background" type="color" value="#000000">
-                <label for="info-opacity">Background opacity</label><input id="info-opacity" type="range" min="0" max="1" step="0.05" value="0.65">
+                <label for="info-opacity">Background opacity</label><input id="info-opacity" type="range" min="0" max="1" step="0.05" value="1">
             </div></details>
-        </aside>
-        <aside id="histogram-panel" class="panel right-panel" hidden>
-            <h2>Histogram</h2>
-            <div class="plot-controls"></div>
-        </aside>
-        <aside id="polar-panel" class="panel right-panel" hidden>
-            <h2>Polar Histogram</h2>
-            <div class="plot-controls"></div>
-        </aside>
-        <aside id="scatter-panel" class="panel right-panel" hidden>
-            <h2>Scatter</h2>
-            <div class="plot-controls"></div>
-        </aside>
-        <aside id="violin-panel" class="panel right-panel" hidden>
-            <h2>Violin + Swarm</h2>
-            <div class="plot-controls"></div>
         </aside>
         <nav class="rail" data-rail="right" aria-label="Right panels">
             <button class="rail-button" aria-label="Image Display" title="Image Display" aria-expanded="true" aria-controls="display-panel"><span data-icon="sliders"></span></button>
             <button class="rail-button" aria-label="Overlays" title="Overlays" aria-expanded="false" aria-controls="overlay-panel"><span data-icon="boundaries"></span></button>
             <button class="rail-button" aria-label="Decorations" title="Decorations" aria-expanded="false" aria-controls="decorations-panel"><span data-icon="grid-layout"></span></button>
-            <button class="rail-button" aria-label="Histogram" title="Histogram" aria-expanded="false" aria-controls="histogram-panel"><span data-icon="histogram"></span></button>
-            <button class="rail-button" aria-label="Polar Histogram" title="Polar Histogram" aria-expanded="false" aria-controls="polar-panel"><span data-icon="polar"></span></button>
-            <button class="rail-button" aria-label="Scatter" title="Scatter" aria-expanded="false" aria-controls="scatter-panel"><span data-icon="scatter"></span></button>
-            <button class="rail-button" aria-label="Violin and Swarm" title="Violin + Swarm" aria-expanded="false" aria-controls="violin-panel"><span data-icon="swarm"></span></button>
         </nav>
     </main>
     <details id="log-console" class="log-console">

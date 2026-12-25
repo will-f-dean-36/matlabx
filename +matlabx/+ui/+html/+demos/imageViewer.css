@@ -21,3 +21,5 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #image-list { width: 100%; }
 #status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #count { flex-shrink: 0; }
+
+.image-pane { grid-template-rows: minmax(0,1fr); }

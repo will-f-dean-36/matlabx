@@ -18,7 +18,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 
 // Draw and hit-test in image coordinates. SVG keeps the geometry aligned on zoom.
-function createImageOverlays(svg, viewport, getPicture, panActive, onBoundaryStateChange, signal) {
+function createImageOverlays(svg, viewport, getPicture, panActive, onBoundaryStateChange, signal,
+    { separateActiveState = false } = {}) {
     const namespace = "http://www.w3.org/2000/svg";
     const listen = (name,handler) => viewport.addEventListener(name,handler,{ signal });
     const documents = new Map();
@@ -81,14 +82,14 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
             { points:item.points.map(point => point.join(",")).join(" ") });
     }
 
-    function drawShape(item, preview = false, dashed = false, index) {
+    function drawShape(item, preview = false, selectionPreview = false, index) {
         const appearance = !preview && style.useHoverStyle && item === hovered ? style.hover
             : selected.has(item) ? style.selected : style;
         const open = ["line","polyline","point"].includes(item.type);
         const attrs = { "vector-effect":"non-scaling-stroke",
             stroke: preview ? "#fff" : appearance.stroke,
             "stroke-width":appearance.width,
-            fill: open ? "none" : appearance.stroke, "fill-opacity":appearance.fill };
+            fill: open || selectionPreview ? "none" : appearance.stroke, "fill-opacity":appearance.fill };
         const node = shape(item);
         for (const [name,value] of Object.entries(attrs)) node.setAttribute(name,value);
         if (!preview) {
@@ -96,7 +97,7 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
             node.setAttribute("pointer-events","all");
         } else {
             node.dataset.roiPreview = "";
-            if (dashed) node.setAttribute("stroke-dasharray","5 3");
+            if (selectionPreview) node.setAttribute("stroke-dasharray","5 3");
         }
         drawingGroup.append(node);
 
@@ -176,8 +177,10 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
     function renderDrawing() {
         drawingGroup.replaceChildren();
         items.forEach((item,index) => drawShape(item,false,false,index));
-        if (active && active.type !== "boundary") drawHandles(active);
-        if (hovered && hovered !== active && hovered.type !== "boundary") drawHandles(hovered);
+        const handlesOwner = separateActiveState ? active :
+            selected.size === 1 ? selected.values().next().value : undefined;
+        if (handlesOwner && handlesOwner.type !== "boundary") drawHandles(handlesOwner);
+        if (hovered && hovered !== handlesOwner && hovered.type !== "boundary") drawHandles(hovered);
         if (polygon.length) {
             drawShape({ type:"polyline", points:[...polygon,hoverPoint || polygon.at(-1)] },true);
             drawHandles({ type:"polygon", points:polygon },true);
@@ -238,7 +241,8 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
     function add(type, points) {
         const item = { type, points };
         items.push(item);
-        active = item;
+        if (separateActiveState) active = item;
+        else selectOnly(item);
         render();
         publishBoundaryState();
     }
@@ -267,7 +271,7 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
         const previousActive = active;
         for (const item of selected) if (item.type === "boundary") selected.delete(item);
         for (const id of selectedIDs) if (boundaries.has(id)) selected.add(boundaries.get(id));
-        if (boundaries.has(activeID)) active = boundaries.get(activeID);
+        if (separateActiveState && boundaries.has(activeID)) active = boundaries.get(activeID);
         else if (active?.type === "boundary") active = undefined;
         reportedBoundaryState = JSON.stringify(boundaryState());
         syncBoundaryAppearance();
@@ -314,7 +318,7 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
 
     function clearSelection() { selected.clear(); render(); publishBoundaryState(); }
     function activateSelected() {
-        if (selected.size !== 1) return;
+        if (!separateActiveState || selected.size !== 1) return;
         const item = selected.values().next().value;
         if (item.type === "boundary" && !isBoundaryVisible(item)) return;
         active = item;
@@ -399,10 +403,20 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
             }
             for (const item of items) if (overlaps(item,region)) selected.add(item);
         }
-        if (style.activateOnSelection) activateSelected();
+        if (separateActiveState && style.activateOnSelection) activateSelected();
+    }
+
+    function selectOnly(item) {
+        selected.clear();
+        selected.add(item);
     }
 
     function clickOverlay(item, extend) {
+        if (!separateActiveState) {
+            if (!extend) selectOnly(item);
+            else if (!selected.delete(item)) selected.add(item);
+            return;
+        }
         if (!extend) {
             active = active === item ? undefined : item;
             return;
@@ -561,10 +575,13 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
             gesture.current = drawEndpoint(gesture,point,event);
             if (["resize","move","click"].includes(gesture.kind)) {
                 if (!gesture.moved && Math.hypot(event.clientX-gesture.screen[0],event.clientY-gesture.screen[1]) < 4) return;
+                if (!gesture.moved && !separateActiveState && gesture.kind !== "click" && !selected.has(gesture.item)) {
+                    selectOnly(gesture.item);
+                }
                 gesture.moved = true;
             }
             if (gesture.kind === "resize") {
-                if (active !== gesture.item) {
+                if (separateActiveState && active !== gesture.item) {
                     active = gesture.item;
                     syncBoundaryAppearance();
                 }
@@ -608,7 +625,10 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
     listen("keydown",event => {
         if (event.key === "Enter") {
             if (polygon.length) { event.preventDefault(); finishPolygon(); }
-            else if (mode === "select" && selected.size === 1) { event.preventDefault(); activateSelected(); }
+            else if (separateActiveState && mode === "select" && selected.size === 1) {
+                event.preventDefault();
+                activateSelected();
+            }
         }
         if (event.key === "Escape") { gesture = undefined; polygon = []; render(); }
         if (event.key === "Delete" || event.key === "Backspace") {
@@ -634,6 +654,14 @@ function createImageOverlays(svg, viewport, getPicture, panActive, onBoundarySta
         deleteAll:() => deleteDrawings(items),
         canDeleteSelected:() => [...selected].some(item => item.type !== "boundary"),
         canDeleteAll:() => items.length > 0,
+        setSeparateActiveState(enabled) {
+            const next = Boolean(enabled);
+            if (next === separateActiveState) return;
+            separateActiveState = next;
+            active = undefined;
+            render();
+            publishBoundaryState();
+        },
         setBoundariesVisible(visible) {
             const next = Boolean(visible);
             if (next === boundariesVisible) return;

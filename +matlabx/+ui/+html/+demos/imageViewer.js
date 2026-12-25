@@ -22,7 +22,6 @@ function setup(htmlComponent) {
     const byId = id => document.getElementById(id);
     const list = byId("image-list");
     const views = byId("views");
-    const plots = setupViewerPlots(htmlComponent);
     const renderingModes = new Map([
         ["matlab-direct","MATLAB PNG"],
         ["browser-direct","Browser direct"],
@@ -162,13 +161,11 @@ function setup(htmlComponent) {
     }
 
     // Each pane keeps its own viewport and C/Z/T indices.
-    const initialContent = ["image", "histogram", "scatter", "violin", "image", "histogram", "scatter", "violin"];
-    const panes = initialContent.map((initial, index) => {
+    const panes = [createPane()];
+    function createPane() {
         const node = byId("pane-template").content.firstElementChild.cloneNode(true);
-        const select = node.querySelector("[data-content]");
         const imageHost = node.querySelector(".image-host");
-        const plotView = node.querySelector(".plot-view");
-        const pane = index + 1;
+        const pane = 1;
         const viewport = createImageViewport(imageHost, coordinates => {
             if (pane === activePane) {
                 display.waitForHistogram();
@@ -184,7 +181,6 @@ function setup(htmlComponent) {
             onOutputError: error => { byId("status").textContent = error.message; }
         });
         const imagePresentation = imageStack.attach(viewport);
-        const plot = plots.createPlot(plotView, pane);
         let sequence = 0;
         let inFlight = 0;
         let discardThrough = 0;
@@ -207,7 +203,7 @@ function setup(htmlComponent) {
         }
 
         function requestPlane(auto = "", live = false) {
-            if (select.value !== "image" || node.hidden || !filePreview.dimensions?.length) return;
+            if (node.hidden || !filePreview.dimensions?.length) return;
             if (auto) nextAuto = auto;
             nextLive = live;
             if (inFlight) {
@@ -261,44 +257,21 @@ function setup(htmlComponent) {
             return imagePresentation.present({ frame:preview,mask:preview.maskPNG || null }).then(state => {
                 if (state === "stale" || filePreview !== preview) return state;
                 lastDisplay = { indices: [1, 1, 1], histogram: preview.histogram, colorbar: preview.colorbar,
-                    limits: preview.colorbar?.limits, revision: 0, plotHistogram: preview.plotHistogram };
+                    limits: preview.colorbar?.limits, revision: 0 };
                 return state;
             });
         }
 
         function restoreDisplay() {
-            if (select.value !== "image" || !lastDisplay ||
+            if (!lastDisplay ||
                 !lastDisplay.indices.every((value,i) => value === viewport.coordinates[i])) return;
             display.result(lastDisplay.indices[0],lastDisplay.limits,lastDisplay.colorbar,
                 lastDisplay.auto,lastDisplay.revision,lastDisplay.histogram);
-            plots.setHistogram(lastDisplay.plotHistogram || []);
         }
 
-        function chooseContent() {
-            const showImage = select.value === "image";
-            imageHost.hidden = !showImage;
-            plotView.hidden = showImage;
-            plot.setMode(showImage ? "" : select.value);
-            if (!showImage) clearSampleSource();
-            if (showImage) {
-                const preview = filePreview;
-                showFile(preview).then(state => {
-                    if (filePreview !== preview || state === "stale") return;
-                    if (state === "ready" && (display.followsPlane() || renderingMode !== "matlab-direct")) requestPlane();
-                    else if (pane === activePane) restoreDisplay();
-                });
-            }
-        }
-
-        select.value = initial;
-        select.setAttribute("aria-label", `Pane ${index + 1} content`);
-        createHTMLDropdown(select,select.getAttribute("aria-label"));
-        node.hidden = index > 0;
         views.append(node);
-        select.addEventListener("change", chooseContent);
-        chooseContent();
         return {
-            node, select, viewport, requestPlane, showFile,
+            node, viewport, requestPlane, showFile,
             get busy() { return Boolean(inFlight || queued); },
             switchRenderer() {
                 clearSampleSource();
@@ -314,15 +287,14 @@ function setup(htmlComponent) {
                 nextAuto = "";
             },
             refreshLayout() {
-                if (select.value === "image") viewport.refreshSize();
-                else plot.request();
+                viewport.refreshSize();
             },
             receivePlane(data) {
                 if (data.Sequence !== inFlight) return;
                 inFlight = 0;
                 const refresh = queued;
                 queued = false;
-                if (select.value !== "image" || data.File !== filePreview.file) return;
+                if (data.File !== filePreview.file) return;
                 if (data.Sequence <= discardThrough) {
                     if (refresh) requestPlane(nextAuto,nextLive);
                     return;
@@ -346,7 +318,7 @@ function setup(htmlComponent) {
                     channelColor:info?.Scalar ? preview.colorTints?.[display.settings(indices[0]).color] : undefined,
                     integer:info?.Integer, composite:Boolean(data.Composite) };
                 const current = () => filePreview === preview && mode === renderingMode &&
-                    key === activeSampleKey && select.value === "image" && !node.hidden;
+                    key === activeSampleKey && !node.hidden;
                 function stage(name) {
                     byId("status").textContent = `${renderingModes.get(mode)} · ${name}`;
                     htmlComponent.sendEventToMATLAB("renderStage",{mode,stage:name,pane});
@@ -407,13 +379,13 @@ function setup(htmlComponent) {
                     }
                     if (state === "stale" || state === "error" || !current()) return;
                     lastDisplay = { indices, histogram: data.DisplayHistogram, colorbar, limits: data.Limits,
-                        revision, auto: data.Auto, plotHistogram: data.Histogram };
+                        revision, auto: data.Auto };
                     if (pane === activePane) { restoreDisplay(); syncDecorationControls(); }
                 });
                 if (refresh) requestPlane(nextAuto,nextLive);
             }
         };
-    });
+    }
 
     function syncDecorationControls() {
         const viewport = panes[activePane - 1].viewport;
@@ -458,6 +430,11 @@ function setup(htmlComponent) {
         panes[event.Data.Pane - 1]?.viewport.showPixel(event.Data);
     });
     htmlComponent.addEventListener("lutPreviews",event => display.previews(event.Data));
+    byId("overlay-separate-active").addEventListener("change",event => {
+        const enabled = event.target.checked;
+        byId("overlay-activate").parentElement.hidden = !enabled;
+        for (const pane of panes) pane.viewport.roi.setSeparateActiveState(enabled);
+    });
     for (const input of overlayFields) {
         input.addEventListener("input", () => {
             if (Array.from(overlayFields).some(field => !field.validity.valid || !field.value)) return;
@@ -555,19 +532,18 @@ function setup(htmlComponent) {
             dimensions: data.PlaneCounts, indices: [1, 1, 1], colorbar: data.Colorbar,
             type: info?.BitDepth, channel: info?.TitleName, integer: info?.Integer, histogram: data.DisplayHistogram,
             channelColor: info?.Scalar ? data.ColorTints?.[info.Color] : undefined, colorTints: data.ColorTints,
-            plotHistogram: data.Histogram, calibration: data.Calibration, canComposite:data.CanComposite
+            calibration: data.Calibration, canComposite:data.CanComposite
         };
         filePreview = preview;
-        const visibleImages = panes.filter(pane => !pane.node.hidden && pane.select.value === "image");
+        const visibleImages = panes.filter(pane => !pane.node.hidden);
         if (!visibleImages.length) {
             display.result(1,info?.Limits,data.Colorbar,false,undefined,data.DisplayHistogram);
-            plots.setHistogram(data.Histogram || []);
         } else if (!visibleImages.includes(panes[activePane - 1])) {
             activePane = panes.indexOf(visibleImages[0]) + 1;
         }
-        for (const pane of panes.filter(candidate => candidate.select.value === "image")) {
+        for (const pane of panes) {
             pane.showFile(preview).then(state => {
-                if (state === "stale" || pane.select.value !== "image" || filePreview !== preview) return;
+                if (state === "stale" || filePreview !== preview) return;
                 if ((saved || display.followsPlane() || renderingMode !== "matlab-direct") && state === "ready") pane.requestPlane();
                 else if (pane === panes[activePane - 1]) {
                     pane.restoreDisplay();

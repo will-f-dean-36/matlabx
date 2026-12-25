@@ -4,9 +4,8 @@ function fig = imageViewerDemo(files,options)
 %   rice.png with a threshold mask.
 %   Use File > Open Images to load more files. FIG = IMAGEVIEWERDEMO(FILES)
 %   opens the supplied paths instead. Use File > Save Image As to write
-%   the selected image to PNG. The plot shows the selected image's source
-%   intensity histogram or generated data in polar, scatter, and violin
-%   plots. Display adjustments affect only the image preview.
+%   the selected image to PNG. Display adjustments affect only the image
+%   preview. Use plotViewerDemo to explore HTML plot controls and output.
 %   Theme accepts a MATLABX theme, registry ID, or theme override struct.
 %   RenderingMode selects the initial image rendering mode. Change it
 %   interactively through Settings > Image rendering.
@@ -46,13 +45,13 @@ function fig = imageViewerDemo(files,options)
     fileImage = [];
     fileLimits = {};
     fileAlpha = [];
-    filePreviews = struct('Key',{},'PNG',{},'Colorbar',{},'Histogram',{},'DisplayHistogram',{},'Limits',{},'Reduced',{},'Map',{});
+    filePreviews = struct('Key',{},'PNG',{},'Colorbar',{},'DisplayHistogram',{},'Limits',{},'Reduced',{},'Map',{});
     fileFrame = struct('Token',0,'Pixels',[]);
-    % Cache one frame per workspace pane.
-    paneFrames = repmat(fileFrame,1,8);
+    % Cache the current viewport frame separately from the initial file image.
+    paneFrames = fileFrame;
     frameToken = 0;
     % Keep one progressive source per pane for bounded row requests.
-    sampleSources = cell(1,8);
+    sampleSources = cell(1,1);
 
     % Subscribe to the active logger without changing its configured sinks.
     logger = matlabx.Log.get();
@@ -120,11 +119,6 @@ function fig = imageViewerDemo(files,options)
             case "renderStage"
                 % Expose the last presentation stage for demo diagnostics.
                 setappdata(component,'RenderStage',event.HTMLEventData);
-            case "plotSelection"
-                % Keep the latest selected point indices and their pane available.
-                selection = event.HTMLEventData;
-                setappdata(component,'PlotSelection',selection.indices);
-                setappdata(component,'PlotSelectionPane',selection.pane);
             case "logReady"
                 % Send recent history once the browser has installed its handlers.
                 entries = logger.Entries;
@@ -243,7 +237,6 @@ function fig = imageViewerDemo(files,options)
                 data.MaskPNG = matlabx.ui.html.encodeMask(raw > mean(raw(:)));
             end
             data.Colorbar = preview.Colorbar;
-            data.Histogram = preview.Histogram;
             data.DisplayHistogram = preview.DisplayHistogram;
             data.Channels(1).Limits = preview.Limits;
             data.Metadata = inspectorNodes(metadata);
@@ -311,7 +304,6 @@ function fig = imageViewerDemo(files,options)
             response.SourceSize = [size(raw,2),size(raw,1)];
             response.Token = rememberFrame(raw,request.pane);
             response.Colorbar = preview.Colorbar;
-            response.Histogram = preview.Histogram;
             response.DisplayHistogram = preview.DisplayHistogram;
             if browser
                 sourceKey = string(request.sampleKey);
@@ -399,10 +391,8 @@ function fig = imageViewerDemo(files,options)
         match = find(arrayfun(@(entry) isequal(entry.Key{1},indices),filePreviews),1);
         if ~isempty(match)
             histogram = filePreviews(match).DisplayHistogram;
-            plotHistogram = filePreviews(match).Histogram;
         else
             histogram = [];
-            plotHistogram = imageHistogram(raw);
         end
         if ismatrix(raw) && isempty(match)
             domain = planeLimits(raw);
@@ -411,7 +401,7 @@ function fig = imageViewerDemo(files,options)
         bytes = uint8([]);
         if encode, bytes = encodePNG(pixels,alpha,map); end
         preview = struct('Key',{key},'PNG',bytes, ...
-            'Colorbar',colorbar,'Histogram',plotHistogram,'DisplayHistogram',histogram,'Limits',limits,'Reduced',reduced,'Map',map);
+            'Colorbar',colorbar,'DisplayHistogram',histogram,'Limits',limits,'Reduced',reduced,'Map',map);
         % Bound cache memory even when a file has large individual planes.
         filePreviews(end+1) = preview;
         while numel(filePreviews) > 1 && (numel(filePreviews) > 8 || sum(arrayfun(@(entry) numel(entry.PNG),filePreviews)) > 16*1024^2)
@@ -571,7 +561,7 @@ end
 
 function data = emptyFileState()
 %EMPTYFILESTATE Keep a consistent image payload for loading and error states.
-    data = struct('ImagePNG',"",'MaskPNG',"",'Dimensions',[],'Message',"",'Histogram',[], ...
+    data = struct('ImagePNG',"",'MaskPNG',"",'Dimensions',[],'Message',"", ...
         'PlaneCounts',[],'CanComposite',false,'Colorbar',[],'Token',0,'Channels',[],'Metadata',{{}},'Properties',{{}},'Calibration',[],'DisplayHistogram',[]);
 end
 
@@ -626,16 +616,6 @@ function limits = planeLimits(plane)
         limits = [min(values),max(values)];
         if diff(limits) == 0, limits(2) = limits(1) + max(1,eps(limits(1))); end
     end
-end
-
-function counts = imageHistogram(pixels)
-%IMAGEHISTOGRAM Bin source intensity rather than the LUT-colored preview.
-    intensity = im2double(im2gray(pixels));
-    if isfloat(pixels) && any(intensity(:) < 0 | intensity(:) > 1)
-        limits = planeLimits(intensity);
-        intensity = (intensity - limits(1)) / diff(limits);
-    end
-    counts = histcounts(intensity,linspace(0,1,65));
 end
 
 function limits = automaticLimits(plane,method,fallback)
@@ -871,15 +851,15 @@ function source = viewerMarkup(colorScheme,theme,renderingMode)
         themeOptions(end+1) = struct('ID',preset.ID,'Name',preset.Name, ... %#ok<AGROW>
             'Appearance',matlabx.ui.html.themeData(preset));
     end
-    scripts = strings(1,5);
+    scripts = strings(1,3);
     scripts(1) = "const imageViewerThemeMenu = " + string(jsonencode(themeOptions)) + ";" + newline + ...
         "const imageViewerRenderingMode = " + string(jsonencode(renderingMode)) + ";";
-    files = ["imageViewerPlotData.js","imageViewerPlot.js","imageViewerLog.js","imageViewer.js"];
+    files = ["imageViewerLog.js","imageViewer.js"];
     for i = 1:numel(files)
         scripts(i+1) = string(fileread(fullfile(folder,files(i))));
     end
     source = matlabx.ui.html.document(markup,Styles=styles,Scripts=scripts, ...
-        IncludePlotly=true,ColorScheme=colorScheme,Theme=theme);
+        ColorScheme=colorScheme,Theme=theme);
 end
 
 function bytes = readBytes(path)

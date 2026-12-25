@@ -18,12 +18,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Each plot type shares appearance settings across panes. Each instance
 // keeps its own zoom, selection, and interaction state.
-function setupViewerPlots(htmlComponent) {
+function setupDemoPlots(htmlComponent) {
     const foreground = "#262626";
     const clients = [];
-    const titles = { histogram: "Image Histogram", polar: "Polar Histogram",
+    const titles = { histogram: "Histogram", polar: "Polar Histogram",
         scatter: "Scatter", violin: "Violin + Swarm" };
-    let counts = [];
 
     const field = {
         text: (key, label, value, placeholder = "") => ({ key, label, value, placeholder, type: "text" }),
@@ -240,18 +239,7 @@ function setupViewerPlots(htmlComponent) {
             refreshMode(mode);
         });
         data.append(generate);
-        if (mode === "histogram") {
-            const source = document.createElement("button");
-            source.textContent = "Use selected image";
-            source.addEventListener("click", () => {
-                state.data = null;
-                state.dataRevision++;
-                refreshMode(mode);
-            });
-            data.append(source);
-        } else {
-            state.data = generatePlotData(mode, values(dataEditors));
-        }
+        state.data = generatePlotData(mode, values(dataEditors));
 
         if (mode === "polar") {
             const polar = addAccordion(container, "Polar Axes");
@@ -285,7 +273,7 @@ function setupViewerPlots(htmlComponent) {
     }
 
     const settings = {
-        histogram: settingsPanel("histogram", "histogram-panel", { x: "Intensity", y: "Pixel count" }),
+        histogram: settingsPanel("histogram", "histogram-panel", { x: "Value", y: "Count" }),
         polar: settingsPanel("polar", "polar-panel"),
         scatter: settingsPanel("scatter", "scatter-panel", { x: "X", y: "Y" }),
         violin: settingsPanel("violin", "violin-panel", { x: "Group", y: "Value" })
@@ -348,7 +336,7 @@ function setupViewerPlots(htmlComponent) {
             const title = style.title || titles[mode];
             const dataRevision = `${hostRevision}:${state.dataRevision}`;
             const revision = direction => `${dataRevision}:${state.axisRevision[direction]}`;
-            const histogram = state.data ?? counts;
+            const histogram = state.data;
             let traces;
             let specialLayout = {};
             switch (mode) {
@@ -417,11 +405,5 @@ function setupViewerPlots(htmlComponent) {
         return client;
     }
 
-    return {
-        createPlot,
-        setHistogram(values) {
-            counts = values;
-            refreshMode("histogram");
-        }
-    };
+    return { createPlot };
 }

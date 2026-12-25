@@ -107,6 +107,9 @@ button[aria-pressed="true"] > :is([data-icon], [data-contrast-icon], svg),
 .rail-button[aria-expanded="true"] > :is([data-icon], svg) {
     color: var(--active-icon, var(--accent, Highlight));
 }
+.scrollable-toolbar button:disabled > :is([data-icon], [data-contrast-icon], svg) {
+    color: var(--muted-icon, var(--muted, color-mix(in srgb,currentColor 65%,transparent)));
+}
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .menu-bar, .header, .footer {
