@@ -1,4 +1,4 @@
-function rgb = renderImage5DBlend(blend,planes,parameters)
+function rgb = renderImage5DBlend(blend,planes,parameters,options)
 %RENDERIMAGE5DBLEND Render named scalar planes to uint8 RGB for a PNG preview.
 %
 %   Syntax
@@ -9,6 +9,7 @@ function rgb = renderImage5DBlend(blend,planes,parameters)
 %                    "difference", or "screen".
 %       planes     - Struct whose fields contain aligned, two-dimensional source planes.
 %       parameters - Blend settings with the same fields used by the browser renderer.
+%       Encoding   - Optional struct of affine encodings keyed by plane name.
 %
 %   Outputs
 %       rgb - M-by-N-by-3 uint8 RGB image ready for PNG encoding.
@@ -46,6 +47,7 @@ function rgb = renderImage5DBlend(blend,planes,parameters)
             ["alpha","additive","intensity-weighted","hsv","difference","screen"])}
         planes (1,1) struct
         parameters (1,1) struct
+        options.Encoding (1,1) struct = struct()
     end
 
     % Every plane represents the same source grid.
@@ -54,6 +56,14 @@ function rgb = renderImage5DBlend(blend,planes,parameters)
     shape = size(planes.(names{1}));
     for k = 1:numel(names)
         validateattributes(planes.(names{k}),{'numeric','logical'},{'2d','real','nonempty','size',shape});
+    end
+
+    % Interpret compact preview samples in data units before composing them.
+    encoded = fieldnames(options.Encoding);
+    mustBeMember(encoded,names);
+    for k = 1:numel(encoded)
+        name = encoded{k};
+        planes.(name) = matlabx.ui.html.decodeScalarSamples(planes.(name),options.Encoding.(name));
     end
 
     % Resolve the browser descriptors into arrays for the compose functions.

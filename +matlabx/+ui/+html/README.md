@@ -226,6 +226,39 @@ dispose the handle when removing its viewport. `adapter.reset()` cancels
 transfers and drops the shared cache. The app owns overlays and persistent
 display policy.
 
+### Affine-encoded scalar samples
+
+Scalar frames and individual rendered planes can carry
+`encoding: {scale, offset, missingCode?}` with `uint8`, `uint16`, or
+`int16` samples. The viewport reads each code as `offset + scale * code`,
+with the optional missing code read as `NaN`. Scale and offset must be
+finite, and a missing code must fit the sample class. An omitted encoding
+keeps the existing interpretation.
+
+Prepare the codes in the app and attach metadata using
+`encodeScalarPlane(codes, Encoding=encoding)` or
+`image5DSamples(planes, Encoding=struct("Order", encoding))` in MATLAB.
+The latter includes metadata in every block and exposes the declarations
+as `source.encodings`. Pass declarations to `progressive.encodings` for
+encoded planes with reusable IDs. Omitted declarations on reusable IDs
+mean unencoded samples. Pane-local planes can supply metadata on the first
+block without a declaration. All subsequent blocks must match the sample
+class and encoding.
+
+Keep the affine range independent of display limits. The app decides how
+to quantize, clip, or fall back to floating point. Limits, colorbars, and
+histogram domains are in data units. Use `decodeScalarSamples` before
+computing a histogram or MATLAB scalar preview from codes. The MATLAB
+blend preview also accepts `Encoding` keyed by plane name.
+
+The viewport keeps compact typed arrays in `planes`. Custom renderers
+also receive an `encodings` record and can use
+`scalarSampleValue(planes.Order[index], encodings.Order)` to read an
+individual value. Built-in blends and pixel-readout callbacks use decoded
+values. In a readout callback, `samples` contains those values at the
+cursor while `planes` still exposes the original buffers. Editing display
+parameters reuses the buffers.
+
 ### Built-in Image5D blends
 
 Pass `blend` to `showRenderedPlanes` in place of `render`. For a stack

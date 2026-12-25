@@ -20,6 +20,38 @@ function tests = testImage5DBlends
     tests = functiontests(localfunctions);
 end
 
+function testEncodedPreviewMatchesDecodedPlanes(testCase)
+    encoding = struct('scale',0.5,'offset',10,'missingCode',65535);
+    codes = uint16([0 4; 65535 8]);
+    other = single([9 12; 0 12]);
+    parameters = struct('a',"A",'b',"B",'limits',[0 2]);
+
+    % Compose the same mixed-type source before and after explicit decoding.
+    planes = struct('A',codes,'B',other);
+    actual = matlabx.ui.html.renderImage5DBlend("difference",planes,parameters, ...
+        Encoding=struct('A',encoding));
+    planes.A = matlabx.ui.html.decodeScalarSamples(codes,encoding);
+    verifyEqual(testCase,planes.A,[10 12; NaN 14]);
+    expected = matlabx.ui.html.renderImage5DBlend("difference",planes,parameters);
+    verifyEqual(testCase,actual,expected);
+    verifyEqual(testCase,actual(:,:,1),uint8([128 0; 0 255]));
+end
+
+function testAffineTransportKeepsIntegerPayload(testCase)
+    encoding = struct('scale',1/65534,'offset',0,'missingCode',65535);
+    source = matlabx.ui.html.image5DSamples(struct('Order',zeros(1024,'uint16')), ...
+        Encoding=struct('Order',encoding));
+
+    % A full direct plane remains 2 MiB before Base64. Each block carries the same metadata.
+    direct = source.encode();
+    block = source.block(1,"Order");
+    verifyEqual(testCase,direct.Order.sampleType,"uint16");
+    verifyEqual(testCase,numel(matlab.net.base64decode(direct.Order.samples)),2*1024^2);
+    verifyEqual(testCase,block.nextRow,129);
+    verifyEqual(testCase,direct.Order.encoding,encoding);
+    verifyEqual(testCase,block.planes.Order.encoding,encoding);
+end
+
 function testKnownBlendPixels(testCase)
     % Reuse the same descriptor shape the browser receives over the bridge.
     d = @(name,limits) struct('plane',name,'limits',limits);

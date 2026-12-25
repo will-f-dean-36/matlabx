@@ -7,6 +7,8 @@ function source = image5DSamples(image,indices,options)
 %   SOURCE.encode() encodes the complete named planes. SOURCE.block(ROW,NAMES)
 %   encodes only the requested rows and planes. Precision can specify a
 %   supported class for all planes or a struct of per-plane classes.
+%   Encoding is a struct keyed by plane name. Encoded planes must already
+%   contain integer codes in their transport class.
 
 % matlabx - MATLAB utilities for app building, image display, and analysis.
 % Copyright (C) 2026 William Dean
@@ -29,6 +31,7 @@ function source = image5DSamples(image,indices,options)
         indices (1,3) double {mustBeInteger,mustBePositive} = [1 1 1]
         options.Components (1,1) struct = struct()
         options.Precision = struct()
+        options.Encoding (1,1) struct = struct()
     end
 
     % Keep application-produced analytical planes in their original precision.
@@ -51,6 +54,8 @@ function source = image5DSamples(image,indices,options)
     % Validate spatial agreement and resolve transport classes before sizing rows.
     [height,width] = size(planes.(names(1)));
     classes = struct();
+    encodings = options.Encoding;
+    mustBeMember(string(fieldnames(encodings)),names);
     bytes = struct();
     supported = ["uint8","uint16","int16","single","double"];
     for name = names
@@ -71,13 +76,20 @@ function source = image5DSamples(image,indices,options)
         end
         mustBeMember(precision,supported);
         classes.(name) = precision;
+        if isfield(encodings,name)
+            % Quantization is app-owned. Never clip codes by casting them here.
+            if string(class(plane)) ~= precision
+                error('matlabx:ui:html:EncodedSampleClass','Encoded plane %s must already use its transport class.',name);
+            end
+            encodings.(name) = validateScalarEncoding(encodings.(name),precision);
+        end
         % Measure the class sent over the bridge rather than model storage.
         sample = cast(plane(1),precision);
         info = whos('sample');
         bytes.(name) = info.bytes;
     end
 
-    source = struct('sourceSize',[width,height],'encode',@() encodeRows(1:height,names),'block',@block);
+    source = struct('sourceSize',[width,height],'encodings',encodings,'encode',@() encodeRows(1:height,names),'block',@block);
 
     function reply = block(row,requested)
     %BLOCK Encode one bounded block of complete rows of the requested planes.
@@ -96,6 +108,9 @@ function source = image5DSamples(image,indices,options)
         records = struct();
         for name = requested
             records.(name) = matlabx.ui.html.encodeScalarPlane(cast(planes.(name)(rows,:),classes.(name)));
+            if isfield(encodings,name)
+                records.(name).encoding = encodings.(name);
+            end
         end
     end
 end

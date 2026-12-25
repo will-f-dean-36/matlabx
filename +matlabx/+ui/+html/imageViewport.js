@@ -1013,7 +1013,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         if (pixel?.[0] === x && pixel?.[1] === y) return;
         pixel = [x, y];
         if (scalarPlane) {
-            sample = { X:x, Y:y, Value:scalarPlane.samples[(y-1)*size[0]+x-1] };
+            sample = { X:x, Y:y, Value:scalarSampleValue(scalarPlane.samples[(y-1)*size[0]+x-1],scalarPlane.encoding) };
             updateBottomInfo();
             return;
         }
@@ -1283,19 +1283,20 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
 
     function showScalarPlane(data, nextMask, revision) {
         if (signal.aborted) return "stale";
-        const { sourceSize, samples, sampleType, limits, lut, ...metadata } = data;
+        const { sourceSize, samples, sampleType, limits, lut, encoding, ...metadata } = data;
         const [width,height] = validatedPlaneSize(sourceSize);
         const values = scalarPlaneSamples(samples,sampleType,width*height);
+        const affine = validateScalarEncoding(encoding,values.constructor);
         validateScalarLimits(limits);
         const colors = scalarDisplayColors(lut);
         if (revision === undefined) ++sourceRevision;
         const next = prepareCanvasFrame(width,height);
-        const rendered = { ...next,samples:values,packed:new Uint32Array(next.bitmap.data.buffer),limits:[...limits],colors };
+        const rendered = { ...next,samples:values,encoding:affine,packed:new Uint32Array(next.bitmap.data.buffer),limits:[...limits],colors };
         paintScalarPlane(rendered,limits,colors);
         renderedPlanes = undefined;
         scalarPlane = rendered;
         mountCanvasFrame(next,{
-            ...metadata, composite:false, integer:!(values instanceof Float32Array || values instanceof Float64Array),
+            ...metadata, composite:false, integer:!affine && !(values instanceof Float32Array || values instanceof Float64Array),
             colorbar:scalarColorbar(limits,colors)
         },[width,height],nextMask);
         return "ready";
@@ -1312,13 +1313,13 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         const [width,height] = validatedPlaneSize(sourceSize);
         const previous = renderedPlanes?.sourceKey === sourceKey &&
             renderedPlanes.width === width && renderedPlanes.height === height ? renderedPlanes.cache : undefined;
-        const { cache,named } = decodeRenderedPlanes(planes,width,height,previous);
+        const { cache,named,encodings } = decodeRenderedPlanes(planes,width,height,previous);
         revision ??= ++sourceRevision;
         const next = prepareCanvasFrame(width,height);
         const painter = blend === undefined ? render :
             previous && renderedPlanes.blend === blend ? renderedPlanes.render : createImage5DBlend(blend);
         const reader = readPixel ?? (blend === undefined ? undefined : image5DBlendReadout);
-        const state = { sourceKey,width,height,cache,planes:named,blend,render:painter,readPixel:reader,
+        const state = { sourceKey,width,height,cache,planes:named,encodings,blend,render:painter,readPixel:reader,
             parameters,nextParameters:parameters };
         renderPlanePixels(state,next,parameters);
         if (revision !== sourceRevision || signal.aborted) return "stale";
@@ -1361,10 +1362,10 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
 
     function readRenderedPixel() {
         const [x,y] = pixel;
-        const { planes,parameters,width,height,readPixel } = renderedPlanes;
+        const { planes,encodings,parameters,width,height,readPixel } = renderedPlanes;
         const index = (y-1)*width+x-1;
-        const samples = Object.fromEntries(Object.entries(planes).map(([name,values]) => [name,values[index]]));
-        const value = readPixel?.({ samples,planes,parameters,width,height,x,y,index });
+        const samples = Object.fromEntries(Object.entries(planes).map(([name,values]) => [name,scalarSampleValue(values[index],encodings[name])]));
+        const value = readPixel?.({ samples,planes,encodings,parameters,width,height,x,y,index });
         sample = value == null ? undefined : { X:x,Y:y,Value:value };
         updateBottomInfo();
     }
@@ -1587,8 +1588,9 @@ function decodeRenderedPlanes(planes, width, height, previous) {
     if (!entries.length) throw new RangeError("A rendered image requires at least one named scalar plane.");
     const cache = new Map(previous);
     const seen = new Map();
+    const encodings = Object.create(null);
     const named = Object.fromEntries(entries.map(([name,record]) => {
-        const { key,revision,samples,sampleType,sourceSize } = record;
+        const { key,revision,samples,sampleType,sourceSize,encoding } = record;
         if (typeof key !== "string" || !key || !(typeof revision === "string" || Number.isSafeInteger(revision))) {
             throw new TypeError(`Plane "${name}" requires a stable key and revision.`);
         }
@@ -1596,28 +1598,61 @@ function decodeRenderedPlanes(planes, width, height, previous) {
             throw new RangeError(`Plane "${name}" must match the rendered source dimensions.`);
         }
         const duplicate = seen.get(key);
-        if (duplicate && duplicate.revision !== revision) throw new RangeError(`Conflicting revisions for plane "${key}".`);
+        if (duplicate && (duplicate.revision !== revision || !sameScalarEncoding(duplicate.encoding,encoding))) {
+            throw new RangeError(`Conflicting revisions or encodings for plane "${key}".`);
+        }
         const cached = duplicate ?? previous?.get(key);
-        const entry = cached?.revision === revision ? cached : {
-            revision, values:scalarPlaneSamples(samples,sampleType,width*height)
-        };
+        let entry = cached;
+        if (cached?.revision !== revision || !sameScalarEncoding(cached.encoding,encoding)) {
+            const values = scalarPlaneSamples(samples,sampleType,width*height);
+            entry = { revision,values,encoding:validateScalarEncoding(encoding,values.constructor) };
+        }
         if (sampleType && entry.values.constructor !== scalarPlaneTypes[sampleType]) {
             throw new TypeError(`Plane "${name}" has a sample type that does not match its cached data.`);
         }
         cache.set(key,entry);
         seen.set(key,entry);
+        if (entry.encoding) encodings[name] = entry.encoding;
         return [name,entry.values];
     }));
-    return { cache,named:Object.freeze(named) };
+    return { cache,named:Object.freeze(named),encodings:Object.freeze(encodings) };
 }
 
 function renderPlanePixels(state, canvas, parameters) {
-    const { planes,width,height,render } = state;
-    const result = render({ planes,parameters,width,height,rgba:canvas.bitmap.data });
+    const { planes,encodings,width,height,render } = state;
+    const result = render({ planes,encodings,parameters,width,height,rgba:canvas.bitmap.data });
     if (typeof result?.then === "function") throw new TypeError("Rendered plane callbacks must be synchronous.");
 }
 
 const scalarPlaneTypes = Object.freeze({ uint8:Uint8Array,uint16:Uint16Array,int16:Int16Array,single:Float32Array,double:Float64Array });
+
+const scalarCodeRanges = new Map([[Uint8Array,[0,255]],[Uint16Array,[0,65535]],[Int16Array,[-32768,32767]]]);
+
+function validateScalarEncoding(encoding, Type) {
+    if (encoding === undefined) return;
+    const range = Type === undefined ? [-32768,65535] : scalarCodeRanges.get(Type);
+    if (!encoding || typeof encoding !== "object" || !range ||
+        !Number.isFinite(encoding.scale) || !Number.isFinite(encoding.offset)) {
+        throw new TypeError("Affine encoding requires integer samples and finite scale and offset.");
+    }
+    const { scale,offset,missingCode } = encoding;
+    if (missingCode !== undefined &&
+        (!Number.isInteger(missingCode) || missingCode < range[0] || missingCode > range[1])) {
+        throw new RangeError("The missing code must fit the plane's integer sample type.");
+    }
+    return Object.freeze({ scale,offset,missingCode });
+}
+
+function sameScalarEncoding(a,b) {
+    return a === undefined || b === undefined ? a === b :
+        Boolean(a && b && a.scale === b.scale && a.offset === b.offset && a.missingCode === b.missingCode);
+}
+
+// Read one sample in data units without allocating an expanded plane.
+function scalarSampleValue(code, encoding) {
+    if (!encoding) return code;
+    return code === encoding.missingCode ? NaN : encoding.offset + encoding.scale*code;
+}
 
 // Decode the row-major little-endian samples used by the uihtml bridge.
 function scalarPlaneSamples(samples, sampleType, count) {
@@ -1670,9 +1705,9 @@ function paintScalarPlane(plane, limits, colors) {
     const span = high-low;
     // Opaque black in native byte order for nonfinite input samples.
     const black = new Uint32Array(Uint8Array.of(0,0,0,255).buffer)[0];
-    const { samples,packed } = plane;
+    const { samples,packed,encoding } = plane;
     for (let i=0; i<samples.length; i++) {
-        const sample = samples[i];
+        const sample = scalarSampleValue(samples[i],encoding);
         packed[i] = !Number.isFinite(sample) ? black : sample <= low ? table[0]
             : sample >= high ? table[last] : table[Math.round(((sample-low)/span)*last)];
     }

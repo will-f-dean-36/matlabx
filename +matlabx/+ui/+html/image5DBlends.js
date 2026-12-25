@@ -60,55 +60,58 @@ function createImage5DBlend(blend) {
         return limits;
     }
 
-    function mapped(planes, spec, slot) {
+    function mapped(planes, encodings, spec, slot) {
         const input = samplesFor(planes,spec.plane);
+        const encoding = encodings[spec.plane];
         const [low,high] = limitsOf(spec);
         const lut = palette(spec);
         const last = lut.length-1;
         const previous = transforms.get(slot);
         let indices = previous?.indices;
-        if (!previous || previous.input !== input || previous.low !== low ||
+        if (!previous || previous.input !== input || !sameScalarEncoding(previous.encoding,encoding) || previous.low !== low ||
             previous.high !== high || previous.last !== last) {
             const Index = last <= 255 ? Uint8Array : Uint32Array;
             const limits = [low,high];
-            indices = Index.from(input,value => Math.round(unit(value,limits)*last));
-            transforms.set(slot,{input,low,high,last,indices});
+            indices = Index.from(input,value => Math.round(unit(scalarSampleValue(value,encoding),limits)*last));
+            transforms.set(slot,{input,encoding,low,high,last,indices});
         }
         return (index,component) => lut[indices[index]][component];
     }
 
-    function layer(planes, spec, slot) {
-        if (!spec.rgb) return mapped(planes,spec,slot);
+    function layer(planes, encodings, spec, slot) {
+        if (!spec.rgb) return mapped(planes,encodings,spec,slot);
         if (spec.rgb.length !== 3) throw new RangeError("An RGB layer must name three planes.");
         const components = spec.rgb.map(name => samplesFor(planes,name));
         const limits = limitsOf(spec);
-        return (index,component) => unit(components[component][index],limits);
+        return (index,component) => unit(scalarSampleValue(components[component][index],encodings[spec.rgb[component]]),limits);
     }
 
-    function normalized(planes, spec, slot, wrap = false) {
+    function normalized(planes, encodings, spec, slot, wrap = false) {
         const input = samplesFor(planes,spec.plane);
+        const encoding = encodings[spec.plane];
         const [low,high] = limitsOf(spec);
         const previous = transforms.get(slot);
-        if (previous?.input === input && previous.low === low && previous.high === high) return previous.values;
+        if (previous?.input === input && sameScalarEncoding(previous.encoding,encoding) && previous.low === low && previous.high === high) return previous.values;
         const limits = [low,high];
-        const values = Float64Array.from(input,value => {
+        const values = Float64Array.from(input,code => {
+            const value = scalarSampleValue(code,encoding);
             if (!wrap) return unit(value,limits);
             const t = (value-low)/(high-low);
             return Number.isFinite(t) ? t-Math.floor(t) : 0;
         });
-        transforms.set(slot,{input,low,high,values});
+        transforms.set(slot,{input,encoding,low,high,values});
         return values;
     }
 
-    function componentReader(planes, p) {
+    function componentReader(planes, encodings, p) {
         switch (blend) {
             case "alpha": {
-                const foreground = layer(planes,p.foreground,"foreground");
-                const background = layer(planes,p.background,"background");
+                const foreground = layer(planes,encodings,p.foreground,"foreground");
+                const background = layer(planes,encodings,p.background,"background");
                 const alpha = p.alpha == null ? undefined : samplesFor(planes,p.alpha);
                 const opacity = unit(p.opacity ?? 1);
                 return (i,c) => {
-                    const a = alpha ? unit(alpha[i]) : opacity;
+                    const a = alpha ? unit(scalarSampleValue(alpha[i],encodings[p.alpha])) : opacity;
                     return foreground(i,c)*a + background(i,c)*(1-a);
                 };
             }
@@ -116,7 +119,7 @@ function createImage5DBlend(blend) {
             case "screen": {
                 const specs = Array.isArray(p.channels) ? p.channels : p.channels ? [p.channels] : [];
                 if (!specs.length) throw new RangeError("Supply at least one Image5D blend channel.");
-                const channels = specs.map((spec,index) => mapped(planes,spec,index));
+                const channels = specs.map((spec,index) => mapped(planes,encodings,spec,index));
                 // Drop transforms for channels removed from this mount.
                 for (const key of transforms.keys()) if (key >= channels.length) transforms.delete(key);
                 if (blend === "additive") return (i,c) => {
@@ -132,14 +135,14 @@ function createImage5DBlend(blend) {
                 };
             }
             case "intensity-weighted": {
-                const color = mapped(planes,p.color,"color");
-                const weight = normalized(planes,p.weight,"weight");
+                const color = mapped(planes,encodings,p.color,"color");
+                const weight = normalized(planes,encodings,p.weight,"weight");
                 return (i,c) => color(i,c)*weight[i];
             }
             case "hsv": {
-                const hue = normalized(planes,p.h,"hue",true);
-                const saturation = normalized(planes,p.s,"saturation");
-                const value = normalized(planes,p.v,"value");
+                const hue = normalized(planes,encodings,p.h,"hue",true);
+                const saturation = normalized(planes,encodings,p.s,"saturation");
+                const value = normalized(planes,encodings,p.v,"value");
                 const phases = [5,3,1];
                 return (i,c) => {
                     const k = (phases[c]+6*hue[i])%6;
@@ -153,13 +156,13 @@ function createImage5DBlend(blend) {
                 const last = lut.length-1;
                 const limits = limitsOf(p);
                 // Typed-array indexing returns Numbers, so unsigned inputs never saturate.
-                return (i,c) => lut[Math.round(unit(Math.abs(a[i]-b[i]),limits)*last)][c];
+                return (i,c) => lut[Math.round(unit(Math.abs(scalarSampleValue(a[i],encodings[p.a])-scalarSampleValue(b[i],encodings[p.b])),limits)*last)][c];
             }
         }
     }
 
-    return ({ planes,parameters,rgba }) => {
-        const component = componentReader(planes,parameters);
+    return ({ planes,encodings = {},parameters,rgba }) => {
+        const component = componentReader(planes,encodings,parameters);
         for (let i=0,offset=0; offset<rgba.length; i++,offset+=4) {
             for (let c=0;c<3;c++) rgba[offset+c] = Math.round(255*unit(component(i,c)));
             rgba[offset+3] = 255;

@@ -49,10 +49,11 @@ function createImage5DAdapter({ requestBlock, foregroundBusy = () => false, onEr
                         scope = state.scope;
                     }
                     state.missing = Object.keys(state.identities).filter(name => {
-                        const identity = state.identities[name];
-                        const cached = identity == null ? undefined : shared.get(identity);
+                        const identity = state.cacheKeys[name];
+                        const cached = identity === undefined ? undefined : shared.get(identity);
                         if (!cached || cached.width !== state.width || cached.height !== state.height) return true;
                         state.samples[name] = cached.samples;
+                        state.encodings[name] = cached.encoding;
                         return false;
                     });
                 }
@@ -67,9 +68,9 @@ function createImage5DAdapter({ requestBlock, foregroundBusy = () => false, onEr
                         return;
                     }
                     for (const name of state.missing) {
-                        const identity = state.identities[name];
-                        if (identity != null) shared.set(identity,{
-                            width:state.width, height:state.height, samples:state.samples[name]
+                        const identity = state.cacheKeys[name];
+                        if (identity !== undefined) shared.set(identity,{
+                            width:state.width, height:state.height, samples:state.samples[name],encoding:state.encodings[name]
                         });
                     }
                 }
@@ -95,9 +96,17 @@ function createImage5DAdapter({ requestBlock, foregroundBusy = () => false, onEr
                 throw new RangeError("Image5D sample block dimensions do not match the request.");
             }
             const values = scalarPlaneSamples(String(record.samples),String(record.sampleType),state.width*rows);
-            state.samples[name] ??= new values.constructor(state.width*state.height);
-            if (state.samples[name].constructor !== values.constructor) {
-                throw new TypeError("Image5D sample type changed during transfer.");
+            if (!state.samples[name]) {
+                const declared = state.declaredEncodings[name];
+                if ((declared !== undefined || state.cacheKeys[name] !== undefined) &&
+                    !sameScalarEncoding(declared,record.encoding)) {
+                    throw new TypeError("Sample block encoding must match the declared reusable plane.");
+                }
+                state.encodings[name] = validateScalarEncoding(record.encoding,values.constructor);
+                state.samples[name] = new values.constructor(state.width*state.height);
+            } else if (state.samples[name].constructor !== values.constructor ||
+                !sameScalarEncoding(state.encodings[name],record.encoding)) {
+                throw new TypeError("Image5D sample type or encoding changed during transfer.");
             }
             state.samples[name].set(values,(state.row-1)*state.width);
         }
@@ -161,10 +170,10 @@ function createImage5DAdapter({ requestBlock, foregroundBusy = () => false, onEr
             if (latest?.job.live) latest = undefined;
             let status;
             if (browser.type === "scalar") {
-                status = viewport.showScalarPlane({ ...frame,...browser.frame,...state.parameters,samples:samples.Scalar });
+                status = viewport.showScalarPlane({ ...frame,...browser.frame,...state.parameters,samples:samples.Scalar,encoding:state.encodings.Scalar });
             } else {
                 const planes = Object.fromEntries(Object.entries(samples).map(([name,samples]) =>
-                    [name,{ key:name, revision:state.scope, samples }]));
+                    [name,{ key:name, revision:state.scope, samples,encoding:state.encodings[name] }]));
                 status = viewport.showRenderedPlanes({ ...frame,...browser.frame,sourceKey:state.key,
                     file:frame.file ?? state.key,sourceSize:frame.sourceSize,planes,parameters:state.parameters });
             }
@@ -201,8 +210,20 @@ function createImage5DAdapter({ requestBlock, foregroundBusy = () => false, onEr
                     !Object.keys(progressive.identities ?? {}).length)) {
                     throw new TypeError("Progressive presentation requires a scope, key and named sample planes.");
                 }
+                const declaredEncodings = Object.create(null);
+                for (const [name,encoding] of Object.entries(progressive?.encodings ?? {})) {
+                    declaredEncodings[name] = validateScalarEncoding(encoding);
+                }
+                // Equivalent codes are only reusable under the same affine interpretation.
+                const cacheKeys = Object.create(null);
+                for (const [name,identity] of Object.entries(progressive?.identities ?? {})) {
+                    if (identity != null) cacheKeys[name] = JSON.stringify([identity,declaredEncodings[name]]);
+                }
+                const transferIdentity = JSON.stringify(Object.keys(progressive?.identities ?? {}).sort()
+                    .map(name => [name,cacheKeys[name],declaredEncodings[name]]));
                 const reusable = mode === "browser-progressive" && transfer && valid(transfer) &&
                     transfer.scope === progressive.scope && transfer.key === progressive.key &&
+                    transfer.identity === transferIdentity &&
                     transfer.width === frame.sourceSize[0] && transfer.height === frame.sourceSize[1];
                 if (!reusable) invalidateTransfer();
                 const revision = ++generation;
@@ -235,6 +256,7 @@ function createImage5DAdapter({ requestBlock, foregroundBusy = () => false, onEr
                 const state = {
                     frame:progressiveFrame,browser,parameters,width,height,row:1, samples:Object.create(null),
                     scope:progressive.scope,key:progressive.key,identities:progressive.identities,
+                    identity:transferIdentity,cacheKeys,declaredEncodings,encodings:Object.create(null),
                     request:progressive.request,isCurrent:progressive.isCurrent ?? (() => true),
                     shouldUpgrade:progressive.shouldUpgrade,onUpgrade:progressive.onUpgrade,controller:new AbortController()
                 };

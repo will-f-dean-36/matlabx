@@ -1,9 +1,10 @@
-function data = encodeScalarPlane(plane)
+function data = encodeScalarPlane(plane,options)
 %ENCODESCALARPLANE Encode scalar samples for an HTML image viewport.
 %   DATA = matlabx.ui.html.encodeScalarPlane(PLANE) returns the source size,
 %   sample type, and row-major little-endian samples as base64. Add display
 %   limits and optional viewport frame metadata, then pass the record to
 %   viewport.showScalarPlane. Reuse the record until the source plane changes.
+%   Encoding=STRUCT attaches affine metadata to app-prepared integer codes.
 
 % matlabx - MATLAB utilities for app building, image display, and analysis.
 % Copyright (C) 2026 William Dean
@@ -23,6 +24,7 @@ function data = encodeScalarPlane(plane)
 
     arguments
         plane (:,:) {mustBeNumeric,mustBeReal,mustBeNonempty}
+        options.Encoding (1,1) struct = struct()
     end
 
     % Keep the original sample precision for limits, LUT mapping and pixel reads.
@@ -40,4 +42,8 @@ function data = encodeScalarPlane(plane)
     bytes = typecast(rowMajor(:),'uint8');
     data = struct('sourceSize',[size(plane,2),size(plane,1)], ...
         'sampleType',sampleType,'samples',string(matlab.net.base64encode(bytes)));
+    if ~isempty(fieldnames(options.Encoding))
+        data.encoding = validateScalarEncoding(options.Encoding,sampleType);
+    end
+
 end
