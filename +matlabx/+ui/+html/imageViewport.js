@@ -121,6 +121,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     let lockViewAspectRatio = Boolean(options.lockViewAspectRatio);
     let imageRendering = "auto";
     let antialiasDownsampling = Boolean(options.antialiasDownsampling);
+    let downsamplingFilter = options.downsamplingFilter ?? "area";
+    validateDownsamplingFilter(downsamplingFilter);
     let downsampled;
     let downsampleRequest;
     let downsampleDirty = true;
@@ -739,6 +741,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         const picture = surface.getBoundingClientRect();
         const view = scroll.getBoundingClientRect();
         if (!picture.width || !picture.height) return;
+        alignDownsample(picture);
 
         // Anchor overlays to the intersection of the displayed image and the viewport.
         const left = Math.max(view.left, picture.left);
@@ -797,6 +800,14 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         queueDownsample();
     }
 
+    function setDownsamplingFilter(filter) {
+        validateDownsamplingFilter(filter);
+        if (filter === downsamplingFilter) return;
+        downsamplingFilter = filter;
+        downsampleDirty = true;
+        queueDownsample();
+    }
+
     function downsampleSize() {
         if (!antialiasDownsampling || !scalarPlane || surface.hidden || signal.aborted) return;
         const { width,height } = surface.getBoundingClientRect();
@@ -834,6 +845,21 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         downsampled.canvas.style.filter = surface.style.filter;
         downsampled.canvas.hidden = false;
         surface.classList.add("has-downsample");
+        alignDownsample(surface.getBoundingClientRect());
+    }
+
+    function alignDownsample(picture) {
+        if (!downsampled || downsampled.canvas.hidden || !surface.classList.contains("has-downsample")) return;
+        const {canvas} = downsampled;
+        const ratio = window.devicePixelRatio;
+        // Present the backing raster at one device pixel per sample, and align
+        // its origin to the same device grid. Keep layout and ROI geometry on
+        // the unsnapped source surface.
+        canvas.style.width = `${canvas.width/ratio}px`;
+        canvas.style.height = `${canvas.height/ratio}px`;
+        const x = Math.round(picture.left*ratio)/ratio-picture.left;
+        const y = Math.round(picture.top*ratio)/ratio-picture.top;
+        canvas.style.transform = `translate(${x}px,${y}px)`;
     }
 
     function drawDownsample() {
@@ -859,7 +885,22 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             downsampled.bitmap = context.createImageData(w,h);
             downsampled.rows = new Float64Array(6*w);
         }
-        areaAverageRGB(scalarPlane.bitmap,downsampled.bitmap,downsampled.rows);
+        const source = scalarPlane.bitmap;
+        if (downsamplingFilter === "gaussian") {
+            const kernelKey = `${source.width}:${source.height}:${w}:${h}`;
+            if (downsampled.kernelKey !== kernelKey) {
+                downsampled.kernelKey = kernelKey;
+                downsampled.horizontal = gaussianDownsampleAxis(source.width,w);
+                downsampled.vertical = gaussianDownsampleAxis(source.height,h);
+                const capacity = downsampled.vertical.reduce((max,entry) => Math.max(max,entry.weights.length),1);
+                downsampled.gaussianScratch = {
+                    rows:Array.from({length:capacity},() => new Float64Array(w*3)),
+                    rowKeys:new Int32Array(capacity),sum:new Float64Array(w*3)
+                };
+            }
+            gaussianDownsampleRGB(source,downsampled.bitmap,downsampled.horizontal,downsampled.vertical,
+                downsampled.gaussianScratch);
+        } else areaAverageRGB(source,downsampled.bitmap,downsampled.rows);
         context.putImageData(downsampled.bitmap,0,0);
         downsampleDirty = false;
         showDownsample();
@@ -1670,6 +1711,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             schedulePixel();
         },
         setAntialiasDownsampling,
+        setDownsamplingFilter,
         setFilter(value) {
             surface.style.filter = value;
             if (downsampled) downsampled.canvas.style.filter = value;
@@ -1817,6 +1859,78 @@ function paintScalarPlane(plane, limits, colors) {
 
 function scalarColorbar(limits, colors) {
     return { limits:[...limits], colors:colors.css };
+}
+
+function validateDownsamplingFilter(filter) {
+    if (!["area","gaussian"].includes(filter)) throw new RangeError(`Unknown downsampling filter: ${filter}`);
+}
+
+// Build a normalized Gaussian footprint around each output pixel center.
+// Widen it in source space as the reduction grows. An axis at 1:1 stays exact.
+function gaussianDownsampleAxis(sourceSize, targetSize) {
+    const reduction = sourceSize/targetSize;
+    const sigma = 0.65*reduction;
+    const radius = 3*sigma;
+    return Array.from({length:targetSize},(_,i) => {
+        if (reduction === 1) return { start:i,weights:[1] };
+        const center = (i+0.5)*reduction-0.5;
+        const start = Math.max(0,Math.ceil(center-radius));
+        const end = Math.min(sourceSize-1,Math.floor(center+radius));
+        const weights = new Float64Array(end-start+1);
+        let total = 0;
+        for (let j=0; j<weights.length; j++) {
+            const distance = (start+j-center)/sigma;
+            weights[j] = Math.exp(-0.5*distance*distance);
+            total += weights[j];
+        }
+        for (let j=0; j<weights.length; j++) weights[j] /= total;
+        return { start,weights };
+    });
+}
+
+// Evaluate the separable low-pass filter at output pixel centers. Keep just
+// the horizontal rows that the current vertical footprint can still use.
+function gaussianDownsampleRGB(source,target,horizontal,vertical,{ rows,rowKeys,sum }) {
+    const { data:input,width:sourceWidth } = source;
+    const { data:output,width,height } = target;
+    const stride = width*3;
+    rowKeys.fill(-1);
+
+    for (let y=0; y<height; y++) {
+        const { start,weights } = vertical[y];
+        sum.fill(0);
+        for (let j=0; j<weights.length; j++) {
+            const sy = start+j;
+            const slot = sy%rows.length;
+            const row = rows[slot];
+            if (rowKeys[slot] !== sy) {
+                for (let x=0; x<width; x++) {
+                    const kernel = horizontal[x];
+                    let r=0, g=0, b=0;
+                    let index = (sy*sourceWidth+kernel.start)*4;
+                    const xWeights = kernel.weights;
+                    for (let k=0; k<xWeights.length; k++) {
+                        const weight = xWeights[k];
+                        r += weight*input[index];
+                        g += weight*input[index+1];
+                        b += weight*input[index+2];
+                        index += 4;
+                    }
+                    row[3*x]=r; row[3*x+1]=g; row[3*x+2]=b;
+                }
+                rowKeys[slot] = sy;
+            }
+            const weight = weights[j];
+            for (let i=0; i<stride; i++) sum[i] += weight*row[i];
+        }
+        for (let x=0; x<width; x++) {
+            const i = (y*width+x)*4;
+            output[i] = sum[3*x];
+            output[i+1] = sum[3*x+1];
+            output[i+2] = sum[3*x+2];
+            output[i+3] = 255;
+        }
+    }
 }
 
 // Integrate the source pixel area covered by each output pixel. Filter one

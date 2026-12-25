@@ -379,6 +379,13 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   rendering mode. Call `setAntialiasDownsampling(enabled)` to switch this
   on a mounted viewport. Pixel readout, overlays, and exports keep using
   the full-resolution source coordinate grid.
+  The reduced raster is aligned to the physical pixel grid so the browser
+  can display it without a second scaling pass. Set
+  `options.downsamplingFilter: "gaussian"` to try a stronger low-pass filter,
+  or call `setDownsamplingFilter("gaussian")` on a mounted viewport.
+  `"area"` is the default. Gaussian filtering acts on the full-resolution
+  rendered RGB, including for cyclic LUTs, and its footprint widens with the
+  reduction ratio.
 
 - `showImage({png, sourceSize, token, file, name, type, channel, channelColor, integer,
   calibration, colorbar})` decodes a base64 PNG. Only `png` is required to
