@@ -120,6 +120,10 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     let fit = true;
     let lockViewAspectRatio = Boolean(options.lockViewAspectRatio);
     let imageRendering = "auto";
+    let antialiasDownsampling = Boolean(options.antialiasDownsampling);
+    let downsampled;
+    let downsampleRequest;
+    let downsampleDirty = true;
     let space = false;
     let pan = false;
     let drag;
@@ -211,6 +215,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         const shown = Boolean(maskURL && maskEnabled);
         // Apply alpha only to the displayed image. ROI and layer geometry stay in source space.
         surface.style.maskImage = shown ? `url("${maskURL}")` : "";
+        if (downsampled) downsampled.canvas.style.maskImage = surface.style.maskImage;
         maskButton.hidden = !maskToolVisible;
         maskButton.disabled = !maskURL;
         maskButton.title = !maskURL ? "No mask available" : shown ? "Hide mask" : "Show mask";
@@ -780,6 +785,86 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         updateImageRendering();
     }
 
+    function hideDownsample() {
+        if (downsampleRequest !== undefined) cancelAnimationFrame(downsampleRequest);
+        downsampleRequest = undefined;
+        if (downsampled) downsampled.canvas.hidden = true;
+        surface.classList.remove("has-downsample");
+    }
+
+    function setAntialiasDownsampling(enabled) {
+        antialiasDownsampling = Boolean(enabled);
+        queueDownsample();
+    }
+
+    function downsampleSize() {
+        if (!antialiasDownsampling || !scalarPlane || surface.hidden || signal.aborted) return;
+        const { width,height } = surface.getBoundingClientRect();
+        if (!width || !height) return;
+        const source = scalarPlane.bitmap;
+        const w = Math.min(source.width,Math.max(1,Math.round(width*window.devicePixelRatio)));
+        const h = Math.min(source.height,Math.max(1,Math.round(height*window.devicePixelRatio)));
+        if (w !== source.width || h !== source.height) return [w,h];
+    }
+
+    // Keep the original canvas as the layout, interaction, and export surface.
+    // Only the pixels painted over it are replaced for small screen sizes.
+    function queueDownsample() {
+        const target = downsampleSize();
+        if (!target) {
+            hideDownsample();
+            return;
+        }
+        const [w,h] = target;
+        if (!downsampleDirty && downsampled?.canvas.width === w && downsampled.canvas.height === h) {
+            showDownsample();
+            return;
+        }
+        // The queued callback uses the latest geometry and scalar pixels.
+        if (downsampleRequest === undefined) {
+            downsampleRequest = requestAnimationFrame(() => {
+                downsampleRequest = undefined;
+                drawDownsample();
+            });
+        }
+    }
+
+    function showDownsample() {
+        downsampled.canvas.style.maskImage = surface.style.maskImage;
+        downsampled.canvas.style.filter = surface.style.filter;
+        downsampled.canvas.hidden = false;
+        surface.classList.add("has-downsample");
+    }
+
+    function drawDownsample() {
+        const target = downsampleSize();
+        if (!target) {
+            hideDownsample();
+            return;
+        }
+        const [w,h] = target;
+        if (!downsampled) {
+            const canvas = document.createElement("canvas");
+            canvas.className = "image-viewport-picture image-viewport-downsample";
+            canvas.setAttribute("aria-hidden","true");
+            const context = canvas.getContext("2d",{ alpha:false });
+            if (!context) return;
+            downsampled = {canvas,context};
+        }
+        const { canvas,context } = downsampled;
+        if (surface.nextElementSibling !== canvas) surface.after(canvas);
+        if (!downsampled.bitmap || canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+            downsampled.bitmap = context.createImageData(w,h);
+            downsampled.rows = new Float64Array(6*w);
+        }
+        areaAverageRGB(scalarPlane.bitmap,downsampled.bitmap,downsampled.rows);
+        context.putImageData(downsampled.bitmap,0,0);
+        downsampleDirty = false;
+        showDownsample();
+    }
+
     function refreshSize() {
         if (signal.aborted) return;
         if (!size[0] || !body.clientWidth || !body.clientHeight) return;
@@ -797,6 +882,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             surface.style.height = height;
         }
         updateImageRendering();
+        queueDownsample();
         updateBottomInfo();
         viewGroup.update(fit ? "fit" : scale === 1 ? "actual" : "",fit || scale === 1);
         if (resized || roiNeedsLayout) {
@@ -848,6 +934,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         });
     });
     resizeObserver.observe(body);
+    listen(window,"resize",queueDownsample);
     listen(scroll, "scroll", updateIndicator, { passive: true });
 
     listen(scroll, "wheel", event => {
@@ -1232,6 +1319,10 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
 
     function releaseCanvasFrame() {
         cancelRenderRequest();
+        hideDownsample();
+        downsampled?.canvas.remove();
+        downsampled = undefined;
+        downsampleDirty = true;
         renderedPlanes = scalarPlane = canvasFrame = undefined;
         if (surface === image) return;
         // Preserve the scroll extent while swapping the two render surfaces.
@@ -1289,12 +1380,14 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         const affine = validateScalarEncoding(encoding,values.constructor);
         validateScalarLimits(limits);
         const colors = scalarDisplayColors(lut);
+        if (frame.file !== metadata.file || size[0] !== width || size[1] !== height) hideDownsample();
         if (revision === undefined) ++sourceRevision;
         const next = prepareCanvasFrame(width,height);
         const rendered = { ...next,samples:values,encoding:affine,packed:new Uint32Array(next.bitmap.data.buffer),limits:[...limits],colors };
         paintScalarPlane(rendered,limits,colors);
         renderedPlanes = undefined;
         scalarPlane = rendered;
+        downsampleDirty = true;
         mountCanvasFrame(next,{
             ...metadata, composite:false, integer:!affine && !(values instanceof Float32Array || values instanceof Float64Array),
             colorbar:scalarColorbar(limits,colors)
@@ -1326,6 +1419,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         next.context.putImageData(next.bitmap,0,0);
         renderedPlanes = state;
         scalarPlane = undefined;
+        hideDownsample();
+        downsampleDirty = true;
         mountCanvasFrame(next,{ ...metadata,file:metadata.file ?? sourceKey },[width,height],nextMask);
         return "ready";
     }
@@ -1375,6 +1470,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         validateScalarLimits(limits);
         const colors = lut === undefined ? scalarPlane.colors : scalarDisplayColors(lut);
         paintScalarPlane(scalarPlane,limits,colors);
+        downsampleDirty = true;
+        queueDownsample();
         scalarPlane.limits = [...limits];
         scalarPlane.colors = colors;
         frame.colorbar = scalarColorbar(limits,colors);
@@ -1572,7 +1669,11 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             }
             schedulePixel();
         },
-        setFilter(value) { surface.style.filter = value; }
+        setAntialiasDownsampling,
+        setFilter(value) {
+            surface.style.filter = value;
+            if (downsampled) downsampled.canvas.style.filter = value;
+        }
     };
 }
 
@@ -1716,6 +1817,53 @@ function paintScalarPlane(plane, limits, colors) {
 
 function scalarColorbar(limits, colors) {
     return { limits:[...limits], colors:colors.css };
+}
+
+// Integrate the source pixel area covered by each output pixel. Filter one
+// source row at a time so scratch storage is proportional to the output width.
+function areaAverageRGB(source, target, scratch) {
+    const { data:input,width:sourceWidth,height:sourceHeight } = source;
+    const { data:output,width,height } = target;
+    const dx = sourceWidth/width;
+    const dy = sourceHeight/height;
+    const stride = width*3;
+    const row = scratch.subarray(0,stride);
+    const sum = scratch.subarray(stride);
+    let filteredY = -1;
+
+    for (let y=0; y<height; y++) {
+        const top = y*dy;
+        const bottom = Math.min(sourceHeight,(y+1)*dy);
+        sum.fill(0);
+        for (let sy=Math.floor(top); sy<bottom; sy++) {
+            if (sy !== filteredY) {
+                for (let x=0; x<width; x++) {
+                    const left = x*dx;
+                    const right = Math.min(sourceWidth,(x+1)*dx);
+                    let r=0, g=0, b=0;
+                    for (let sx=Math.floor(left); sx<right; sx++) {
+                        const weight = Math.min(right,sx+1)-Math.max(left,sx);
+                        const i = (sy*sourceWidth+sx)*4;
+                        r += weight*input[i];
+                        g += weight*input[i+1];
+                        b += weight*input[i+2];
+                    }
+                    row[3*x]=r; row[3*x+1]=g; row[3*x+2]=b;
+                }
+                filteredY = sy;
+            }
+            const weight = Math.min(bottom,sy+1)-Math.max(top,sy);
+            for (let i=0; i<stride; i++) sum[i] += weight*row[i];
+        }
+        const area = dx*dy;
+        for (let x=0; x<width; x++) {
+            const i = (y*width+x)*4;
+            output[i] = sum[3*x]/area;
+            output[i+1] = sum[3*x+1]/area;
+            output[i+2] = sum[3*x+2]/area;
+            output[i+3] = 255;
+        }
+    }
 }
 
 // Share scrolling, edge shadows, and collapse layout between viewport and plot toolbars.

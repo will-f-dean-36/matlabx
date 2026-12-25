@@ -372,6 +372,13 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   zoom, including Fit. Use `"smooth"` to keep interpolation at every zoom
   or `"auto"` for the default switch. Call `setImageRendering(mode)` to
   change this on a mounted viewport without reloading the image.
+- Enable `options.antialiasDownsampling: true` to area-average scalar canvas
+  views below one source pixel per physical display pixel. The preview
+  canvas follows the displayed size and device pixel ratio. At actual
+  physical size or above, the full-resolution canvas uses its normal
+  rendering mode. Call `setAntialiasDownsampling(enabled)` to switch this
+  on a mounted viewport. Pixel readout, overlays, and exports keep using
+  the full-resolution source coordinate grid.
 
 - `showImage({png, sourceSize, token, file, name, type, channel, channelColor, integer,
   calibration, colorbar})` decodes a base64 PNG. Only `png` is required to
