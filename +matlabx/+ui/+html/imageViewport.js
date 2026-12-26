@@ -25,6 +25,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
  * argument. options.onViewChange receives normalized views, and
  * options.onBoundaryStateChange receives registered boundary IDs.
  * options.imageRendering selects "auto", "pixelated", or "smooth".
+ * options.pixelatedZoomThreshold sets the auto threshold in physical pixels per source pixel.
  * options.contextActions supplies additional actions for the image menu.
  */
 function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {},
@@ -120,6 +121,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     let fit = true;
     let lockViewAspectRatio = Boolean(options.lockViewAspectRatio);
     let imageRendering = "auto";
+    let pixelatedZoomThreshold = validatePixelatedZoomThreshold(options.pixelatedZoomThreshold);
     let antialiasDownsampling = Boolean(options.antialiasDownsampling);
     let resampleFractionalEnlargement = Boolean(options.resampleFractionalEnlargement);
     let downsamplingFilter = options.downsamplingFilter ?? "area";
@@ -778,9 +780,24 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function updateImageRendering() {
+        // Preserve the legacy CSS zoom cutoff when no physical threshold is set.
+        const atThreshold = pixelatedZoomThreshold === undefined
+            ? scale >= 2 : scale*window.devicePixelRatio >= pixelatedZoomThreshold;
         const pixelated = imageRendering === "pixelated" ||
-            (imageRendering === "auto" && !fit && scale >= 2);
+            (imageRendering === "auto" && !fit && atThreshold);
         surface.classList.toggle("is-pixelated", pixelated);
+    }
+
+    function validatePixelatedZoomThreshold(value) {
+        if (value !== undefined && (!Number.isFinite(value) || value <= 0)) {
+            throw new RangeError("pixelatedZoomThreshold must be a positive finite number.");
+        }
+        return value;
+    }
+
+    function setPixelatedZoomThreshold(value) {
+        pixelatedZoomThreshold = validatePixelatedZoomThreshold(value);
+        updateImageRendering();
     }
 
     function setImageRendering(mode) {
@@ -1021,7 +1038,10 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         });
     });
     resizeObserver.observe(body);
-    listen(window,"resize",queueDownsample);
+    listen(window,"resize",() => {
+        updateImageRendering();
+        queueDownsample();
+    });
     listen(scroll, "scroll", updateIndicator, { passive: true });
 
     listen(scroll, "wheel", event => {
@@ -1673,7 +1693,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     return {
         dispose, decorations, setDecoration, setDecorationStyle, calibration,
         toSVG:output.toSVG, copySVG:output.copySVG, exportSVG:output.exportSVG, exportGraphic:output.exportGraphic,
-        setToolbarPlacement, setImageRendering, getView, setView, setLayer, setComposite, setMask, setMaskVisible,
+        setToolbarPlacement, setImageRendering, setPixelatedZoomThreshold, getView, setView, setLayer, setComposite, setMask, setMaskVisible,
         setLockViewAspectRatio,
         get lockViewAspectRatio() { return lockViewAspectRatio; },
         get maskVisible() { return Boolean(maskURL && maskEnabled); },

@@ -372,6 +372,12 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   zoom, including Fit. Use `"smooth"` to keep interpolation at every zoom
   or `"auto"` for the default switch. Call `setImageRendering(mode)` to
   change this on a mounted viewport without reloading the image.
+  Set `options.pixelatedZoomThreshold: 2` to switch at two physical display
+  pixels per source pixel in Auto outside Fit. The comparison uses unrounded
+  zoom times the device pixel ratio. Omit the option to keep the original
+  cutoff of two CSS pixels per source pixel. Call
+  `setPixelatedZoomThreshold(value)` to change the cutoff on a mounted
+  viewport, or pass `undefined` to restore the default.
 - Enable `options.antialiasDownsampling: true` to area-average scalar canvas
   views below one source pixel per physical display pixel. The preview
   canvas follows the displayed size and device pixel ratio. By default, at
