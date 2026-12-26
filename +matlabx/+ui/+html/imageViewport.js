@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
  * options.imageRendering selects "auto", "pixelated", or "smooth".
  * options.pixelatedZoomThreshold sets the auto threshold in physical pixels per source pixel.
  * options.liveZoomMaxSide and options.liveContrastMaxSide cap the respective preview rasters.
+ * options.formatPixelValue and options.formatColorbarValue customize numeric labels.
  * options.contextActions supplies additional actions for the image menu.
  */
 function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {},
@@ -151,6 +152,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     let compositeAvailable = false;
     let composite = false;
     let frame = {};
+    let formatPixelValue = options.formatPixelValue;
+    let formatColorbarValue = options.formatColorbarValue;
     let pixel;
     let sample;
     let pendingPixel;
@@ -1236,7 +1239,11 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
 
     function updateBottomInfo() {
         // Keep each returned value paired with its own coordinates while the cursor moves.
-        const position = sample ? `(${sample.X}, ${sample.Y}) ${sample.Value}`
+        const value = sample?.Value;
+        const formatted = typeof value === "number"
+            ? formatPixelValue?.(value,{ x:sample.X,y:sample.Y,frame })
+            : undefined;
+        const position = sample ? `(${sample.X}, ${sample.Y}) ${formatted === undefined ? value : formatted}`
             : pixel ? `(${pixel[0]}, ${pixel[1]})` : "";
         const hints = {
             polygon: "Click vertices · Enter to finish",
@@ -1378,10 +1385,20 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         colorbar.hidden = !style?.colors?.length || !decorations.colorbar;
         if (!style?.colors?.length) return;
         find(".image-viewport-gradient").style.background = `linear-gradient(to top,${style.colors.join(",")})`;
-        const [high, low] = colorbar.querySelectorAll(".image-viewport-labels span");
-        const format = value => frame.integer ? String(Math.round(value)) : String(Number(value.toPrecision(6)));
-        high.textContent = format(style.limits[1]);
-        low.textContent = format(style.limits[0]);
+        updateColorbarLabels(style);
+    }
+
+    function updateColorbarLabels(style) {
+        if (!style?.colors?.length) return;
+        const [high,low] = colorbar.querySelectorAll(".image-viewport-labels span");
+        // Export reads these text nodes, so both paths share the exact labels.
+        const format = (value, endpoint) => {
+            const formatted = formatColorbarValue?.(value,{ endpoint,frame });
+            if (formatted !== undefined) return formatted;
+            return frame.integer ? String(Math.round(value)) : String(Number(value.toPrecision(6)));
+        };
+        high.textContent = format(style.limits[1],"high");
+        low.textContent = format(style.limits[0],"low");
     }
 
     // Use the same presentation and stale-work paths as the synchronous APIs.
@@ -1964,6 +1981,14 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
                 updateBottomInfo();
             }
             schedulePixel();
+        },
+        setPixelValueFormatter(formatter) {
+            formatPixelValue = formatter;
+            updateBottomInfo();
+        },
+        setColorbarValueFormatter(formatter) {
+            formatColorbarValue = formatter;
+            updateColorbarLabels(frame.colorbar);
         },
         setAntialiasDownsampling,
         setDownsamplingFilter,

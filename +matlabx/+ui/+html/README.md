@@ -447,6 +447,15 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
 - `onPixel({token,x,y})` requests one-based source pixels. Reply with
   `showPixel({Token,X,Y,Value})`. Text formatting and native precision stay
   with the app.
+- Use `formatPixelValue(value, {x, y, frame})` to format numeric readouts
+  from local planes or `showPixel()`. Coordinates are one-based and values
+  are in source units, including for affine-encoded planes. String readouts
+  pass through. Use `formatColorbarValue(value, {endpoint, frame})` to
+  format display limits for both on-screen and exported labels. The
+  endpoint is `"low"` or `"high"`. Both callbacks return plain text or
+  `undefined` to use the default. Update them at runtime with
+  `setPixelValueFormatter(formatter)` and `setColorbarValueFormatter(formatter)`.
+  Pass `undefined` to either setter to reset it.
 - `getView()` returns `{fit,scale,center}` once an image is visible. Scale is
   CSS pixels per source pixel. Center is normalized to the source extent.
   `options.onViewChange` is coalesced per browser animation frame.
