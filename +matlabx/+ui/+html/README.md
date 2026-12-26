@@ -374,8 +374,8 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   change this on a mounted viewport without reloading the image.
 - Enable `options.antialiasDownsampling: true` to area-average scalar canvas
   views below one source pixel per physical display pixel. The preview
-  canvas follows the displayed size and device pixel ratio. At actual
-  physical size or above, the full-resolution canvas uses its normal
+  canvas follows the displayed size and device pixel ratio. By default, at
+  physical 1:1 and above, the full-resolution canvas uses its normal
   rendering mode. Call `setAntialiasDownsampling(enabled)` to switch this
   on a mounted viewport. Pixel readout, overlays, and exports keep using
   the full-resolution source coordinate grid.
@@ -386,6 +386,11 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   `"area"` is the default. Gaussian filtering acts on the full-resolution
   rendered RGB, including for cyclic LUTs, and its footprint widens with the
   reduction ratio.
+  Set `options.resampleFractionalEnlargement: true` or call
+  `setResampleFractionalEnlargement(true)` to align the scalar raster at
+  physical 1:1 and bilinearly resample it between physical 1× and 2×.
+  The unrounded zoom times the device pixel ratio selects the path.
+  At physical 2× and above, normal browser rendering applies.
 
 - `showImage({png, sourceSize, token, file, name, type, channel, channelColor, integer,
   calibration, colorbar})` decodes a base64 PNG. Only `png` is required to

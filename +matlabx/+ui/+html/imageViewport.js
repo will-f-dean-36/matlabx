@@ -121,6 +121,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     let lockViewAspectRatio = Boolean(options.lockViewAspectRatio);
     let imageRendering = "auto";
     let antialiasDownsampling = Boolean(options.antialiasDownsampling);
+    let resampleFractionalEnlargement = Boolean(options.resampleFractionalEnlargement);
     let downsamplingFilter = options.downsamplingFilter ?? "area";
     validateDownsamplingFilter(downsamplingFilter);
     let downsampled;
@@ -808,26 +809,36 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         queueDownsample();
     }
 
-    function downsampleSize() {
-        if (!antialiasDownsampling || !scalarPlane || surface.hidden || signal.aborted) return;
-        const { width,height } = surface.getBoundingClientRect();
-        if (!width || !height) return;
-        const source = scalarPlane.bitmap;
-        const w = Math.min(source.width,Math.max(1,Math.round(width*window.devicePixelRatio)));
-        const h = Math.min(source.height,Math.max(1,Math.round(height*window.devicePixelRatio)));
-        if (w !== source.width || h !== source.height) return [w,h];
+    function setResampleFractionalEnlargement(enabled) {
+        resampleFractionalEnlargement = Boolean(enabled);
+        queueDownsample();
+    }
+
+    function displayRasterTarget() {
+        if (!scalarPlane || surface.hidden || signal.aborted) return;
+        const physicalScale = scale*window.devicePixelRatio;
+        const { width,height } = scalarPlane.bitmap;
+        if (physicalScale === 1 && resampleFractionalEnlargement) return [width,height,"identity"];
+
+        const w = Math.max(1,Math.round(width*physicalScale));
+        const h = Math.max(1,Math.round(height*physicalScale));
+        if (physicalScale < 1 && antialiasDownsampling) return [w,h,downsamplingFilter];
+        if (physicalScale > 1 && physicalScale < 2 && resampleFractionalEnlargement) {
+            return [w,h,"bilinear"];
+        }
     }
 
     // Keep the original canvas as the layout, interaction, and export surface.
-    // Only the pixels painted over it are replaced for small screen sizes.
+    // The pixel-aligned canvas only replaces the visible raster.
     function queueDownsample() {
-        const target = downsampleSize();
+        const target = displayRasterTarget();
         if (!target) {
             hideDownsample();
             return;
         }
-        const [w,h] = target;
-        if (!downsampleDirty && downsampled?.canvas.width === w && downsampled.canvas.height === h) {
+        const [w,h,mode] = target;
+        if (!downsampleDirty && downsampled?.mode === mode &&
+                downsampled.canvas.width === w && downsampled.canvas.height === h) {
             showDownsample();
             return;
         }
@@ -863,12 +874,12 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function drawDownsample() {
-        const target = downsampleSize();
+        const target = displayRasterTarget();
         if (!target) {
             hideDownsample();
             return;
         }
-        const [w,h] = target;
+        const [w,h,mode] = target;
         if (!downsampled) {
             const canvas = document.createElement("canvas");
             canvas.className = "image-viewport-picture image-viewport-downsample";
@@ -879,14 +890,29 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         }
         const { canvas,context } = downsampled;
         if (surface.nextElementSibling !== canvas) surface.after(canvas);
-        if (!downsampled.bitmap || canvas.width !== w || canvas.height !== h) {
+        if (canvas.width !== w || canvas.height !== h) {
             canvas.width = w;
             canvas.height = h;
-            downsampled.bitmap = context.createImageData(w,h);
-            downsampled.rows = new Float64Array(6*w);
+            downsampled.bitmap = undefined;
+            downsampled.rows = undefined;
         }
         const source = scalarPlane.bitmap;
-        if (downsamplingFilter === "gaussian") {
+        if (mode === "identity") {
+            context.putImageData(source,0,0);
+        } else {
+            downsampled.bitmap ??= context.createImageData(w,h);
+            resampleDisplayRaster(source,w,h,mode);
+            context.putImageData(downsampled.bitmap,0,0);
+        }
+        downsampled.mode = mode;
+        downsampleDirty = false;
+        showDownsample();
+    }
+
+    function resampleDisplayRaster(source,w,h,mode) {
+        if (mode === "bilinear") {
+            bilinearResizeRGB(source,downsampled.bitmap);
+        } else if (mode === "gaussian") {
             const kernelKey = `${source.width}:${source.height}:${w}:${h}`;
             if (downsampled.kernelKey !== kernelKey) {
                 downsampled.kernelKey = kernelKey;
@@ -900,10 +926,10 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             }
             gaussianDownsampleRGB(source,downsampled.bitmap,downsampled.horizontal,downsampled.vertical,
                 downsampled.gaussianScratch);
-        } else areaAverageRGB(source,downsampled.bitmap,downsampled.rows);
-        context.putImageData(downsampled.bitmap,0,0);
-        downsampleDirty = false;
-        showDownsample();
+        } else {
+            downsampled.rows ??= new Float64Array(6*w);
+            areaAverageRGB(source,downsampled.bitmap,downsampled.rows);
+        }
     }
 
     function refreshSize() {
@@ -1712,6 +1738,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         },
         setAntialiasDownsampling,
         setDownsamplingFilter,
+        setResampleFractionalEnlargement,
         setFilter(value) {
             surface.style.filter = value;
             if (downsampled) downsampled.canvas.style.filter = value;
@@ -1863,6 +1890,39 @@ function scalarColorbar(limits, colors) {
 
 function validateDownsamplingFilter(filter) {
     if (!["area","gaussian"].includes(filter)) throw new RangeError(`Unknown downsampling filter: ${filter}`);
+}
+
+// Interpolate RGB at output pixel centers. Clamp to the outer source samples
+// so upscaling never introduces a border from outside the image.
+function bilinearResizeRGB(source, target) {
+    const xStep = source.width/target.width;
+    const yStep = source.height/target.height;
+    const output = target.data;
+    const input = source.data;
+    let out = 0;
+
+    for (let y=0; y<target.height; y++) {
+        const sy = Math.max(0,Math.min(source.height-1,(y+0.5)*yStep-0.5));
+        const y0 = Math.floor(sy);
+        const top = y0*source.width*4;
+        const bottom = Math.min(y0+1,source.height-1)*source.width*4;
+        const fy = sy-y0;
+
+        for (let x=0; x<target.width; x++) {
+            const sx = Math.max(0,Math.min(source.width-1,(x+0.5)*xStep-0.5));
+            const x0 = Math.floor(sx);
+            const left = x0*4;
+            const right = Math.min(x0+1,source.width-1)*4;
+            const fx = sx-x0;
+
+            for (let c=0; c<3; c++) {
+                const upper = input[top+left+c]*(1-fx)+input[top+right+c]*fx;
+                const lower = input[bottom+left+c]*(1-fx)+input[bottom+right+c]*fx;
+                output[out++] = upper*(1-fy)+lower*fy;
+            }
+            output[out++] = 255;
+        }
+    }
 }
 
 // Build a normalized Gaussian footprint around each output pixel center.
