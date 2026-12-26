@@ -780,11 +780,11 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function updateImageRendering() {
-        // Preserve the legacy CSS zoom cutoff when no physical threshold is set.
+        // Preserve smooth Fit and the legacy CSS cutoff without a physical threshold.
         const atThreshold = pixelatedZoomThreshold === undefined
-            ? scale >= 2 : scale*window.devicePixelRatio >= pixelatedZoomThreshold;
+            ? !fit && scale >= 2 : scale*window.devicePixelRatio >= pixelatedZoomThreshold;
         const pixelated = imageRendering === "pixelated" ||
-            (imageRendering === "auto" && !fit && atThreshold);
+            (imageRendering === "auto" && atThreshold);
         surface.classList.toggle("is-pixelated", pixelated);
     }
 

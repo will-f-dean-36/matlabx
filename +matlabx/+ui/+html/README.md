@@ -373,9 +373,9 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   or `"auto"` for the default switch. Call `setImageRendering(mode)` to
   change this on a mounted viewport without reloading the image.
   Set `options.pixelatedZoomThreshold: 2` to switch at two physical display
-  pixels per source pixel in Auto outside Fit. The comparison uses unrounded
-  zoom times the device pixel ratio. Omit the option to keep the original
-  cutoff of two CSS pixels per source pixel. Call
+  pixels per source pixel in Auto for both Fit and manual zoom. The comparison
+  uses unrounded zoom times the device pixel ratio. Omit the option to keep
+  smooth Fit and the original manual cutoff of two CSS pixels per source pixel. Call
   `setPixelatedZoomThreshold(value)` to change the cutoff on a mounted
   viewport, or pass `undefined` to restore the default.
 - Enable `options.antialiasDownsampling: true` to area-average scalar canvas
