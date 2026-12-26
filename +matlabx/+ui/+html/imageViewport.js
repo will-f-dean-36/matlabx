@@ -416,7 +416,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
 
     const viewGroup = toolGroup(find('[data-group="view"]'),"Zoom presets",
         [["fit","Fit image","toolbar-fit-image"],["actual","Actual size","toolbar-actual-size"]],
-        value => setZoom(value === "fit" ? scale : 1,value === "fit"));
+        value => setZoom(value === "fit" ? scale : actualSizeScale(),value === "fit"));
     const selectGroup = toolGroup(find('[data-group="selection"]'),"Selection tools",selectTools,toggleTool);
     const drawGroup = toolGroup(find('[data-group="drawing"]'),"Drawing tools",drawTools,toggleTool);
     const decorationTools = [["colorbar","Colorbar","toolbar-colorbar"],["info","Pixel Info","toolbar-pixel-info"],
@@ -576,7 +576,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         const sections = [
             ["Image", []],
             ["View", [["view.fit","Fit image", () => setZoom(scale,true), true, fit],
-                ["view.actual","Actual size", () => setZoom(1,false), true, !fit && scale === 1],
+                ["view.actual","Actual size", () => setZoom(actualSizeScale(),false), true, !fit && scale === actualSizeScale()],
                 null,
                 ["view.lockAspectRatio","Lock viewport aspect ratio", () => setLockViewAspectRatio(!lockViewAspectRatio), true, lockViewAspectRatio],
                 ["view.pan","Pan", () => panButton.click(), true, pan],
@@ -1104,8 +1104,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         }
         updateImageRendering();
         queueDownsample();
-        updateBottomInfo();
-        viewGroup.update(fit ? "fit" : scale === 1 ? "actual" : "",fit || scale === 1);
+        updateZoomReadout();
         if (resized || roiNeedsLayout) {
             roi.render();
             roiNeedsLayout = false;
@@ -1113,12 +1112,22 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         updateIndicator();
     }
 
+    function actualSizeScale() {
+        return 1/window.devicePixelRatio;
+    }
+
+    function updateZoomReadout() {
+        const actual = scale === actualSizeScale();
+        updateBottomInfo();
+        viewGroup.update(fit ? "fit" : actual ? "actual" : "",fit || actual);
+    }
+
     function setZoom(next, useFit, clientX, clientY) {
         if (surface.hidden) {
             fit = useFit;
             scale = next;
             scroll.classList.toggle("is-fit", fit);
-            viewGroup.update(fit ? "fit" : scale === 1 ? "actual" : "",fit || scale === 1);
+            updateZoomReadout();
             return;
         }
         const view = scroll.getBoundingClientRect();
@@ -1155,10 +1164,24 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         });
     });
     resizeObserver.observe(body);
-    listen(window,"resize",() => {
+    function refreshPhysicalDisplay() {
         updateImageRendering();
         queueDownsample();
-    });
+        updateZoomReadout();
+    }
+
+    // A monitor change can change DPR without changing the pane's CSS size.
+    // Re-arm the query for the new DPR after each transition.
+    function watchDisplayPixelRatio() {
+        const resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+        listen(resolution,"change",() => {
+            refreshPhysicalDisplay();
+            watchDisplayPixelRatio();
+        },{once:true});
+    }
+
+    listen(window,"resize",refreshPhysicalDisplay);
+    watchDisplayPixelRatio();
     listen(scroll, "scroll", updateIndicator, { passive: true });
 
     listen(scroll, "wheel", event => {
@@ -1251,7 +1274,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             lasso: "Drag around overlays · Shift to add"
         };
         const hint = pan || space ? "Click and drag to pan" : hints[activeTool];
-        const percentage = `${Math.round(100 * scale)}%`;
+        const percentage = `${Math.round(100 * scale * window.devicePixelRatio)}%`;
         const zoom = fit ? `Fit · ${percentage}` : `Zoom ${percentage}`;
         bottomInfo.value = [position, zoom, hint].filter(Boolean).join(" · ");
     }

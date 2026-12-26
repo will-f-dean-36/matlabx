@@ -458,6 +458,9 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   Pass `undefined` to either setter to reset it.
 - `getView()` returns `{fit,scale,center}` once an image is visible. Scale is
   CSS pixels per source pixel. Center is normalized to the source extent.
+  The zoom readout reports physical display pixels per source pixel in both
+  Fit and manual modes. Actual size sets the layout scale to
+  `1 / devicePixelRatio`, which displays 100%.
   `options.onViewChange` is coalesced per browser animation frame.
   `setView(state)` applies a linked view silently by default. Use an explicit
   coordinate transform when linking crops or resampled images.
