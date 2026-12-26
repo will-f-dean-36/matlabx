@@ -126,6 +126,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     validateDownsamplingFilter(downsamplingFilter);
     let downsampled;
     let downsampleRequest;
+    const deferResamplingDuringWheelZoom = Boolean(options.deferResamplingDuringWheelZoom);
+    let wheelZoomSettleTimer;
     let downsampleDirty = true;
     let space = false;
     let pan = false;
@@ -796,6 +798,24 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         surface.classList.remove("has-downsample");
     }
 
+    function cancelWheelZoomSettle() {
+        clearTimeout(wheelZoomSettleTimer);
+        wheelZoomSettleTimer = undefined;
+    }
+
+    // Let the browser scale the source during the gesture. Refresh from the
+    // latest source pixels and zoom once wheel events stop arriving.
+    function deferWheelZoomRaster() {
+        if (!deferResamplingDuringWheelZoom || !scalarPlane ||
+                (!antialiasDownsampling && !resampleFractionalEnlargement)) return;
+        if (wheelZoomSettleTimer === undefined) hideDownsample();
+        cancelWheelZoomSettle();
+        wheelZoomSettleTimer = setTimeout(() => {
+            wheelZoomSettleTimer = undefined;
+            queueDownsample();
+        },100);
+    }
+
     function setAntialiasDownsampling(enabled) {
         antialiasDownsampling = Boolean(enabled);
         queueDownsample();
@@ -815,7 +835,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function displayRasterTarget() {
-        if (!scalarPlane || surface.hidden || signal.aborted) return;
+        if (!scalarPlane || surface.hidden || signal.aborted || wheelZoomSettleTimer !== undefined) return;
         const physicalScale = scale*window.devicePixelRatio;
         const { width,height } = scalarPlane.bitmap;
         if (physicalScale === 1 && resampleFractionalEnlargement) return [width,height,"identity"];
@@ -1011,6 +1031,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         if (event.altKey) {
             event.preventDefault();
             const delta = Math.max(-500, Math.min(500, event.deltaY * unit));
+            deferWheelZoomRaster();
             setZoom(Math.max(0.02, Math.min(64, scale * Math.exp(-delta * 0.003))),
                 false, event.clientX, event.clientY);
         } else if (scroll.scrollWidth > scroll.clientWidth) {
@@ -1356,6 +1377,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
 
     // Keep source identity, calibration, overlays and view state on the normal frame path.
     function presentFrame(data, sourceSize, nextMask) {
+        cancelWheelZoomSettle();
         const changedSize = size[0] !== sourceSize[0] || size[1] !== sourceSize[1];
         const changedSource = changedSize || frame.file !== data.file;
         if (changedSource) roiNeedsLayout = true;
@@ -1385,6 +1407,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function releaseCanvasFrame() {
+        cancelWheelZoomSettle();
         cancelRenderRequest();
         hideDownsample();
         downsampled?.canvas.remove();

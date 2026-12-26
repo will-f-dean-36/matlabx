@@ -391,6 +391,9 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   physical 1:1 and bilinearly resample it between physical 1× and 2×.
   The unrounded zoom times the device pixel ratio selects the path.
   At physical 2× and above, normal browser rendering applies.
+  Set `options.deferResamplingDuringWheelZoom: true` to use browser scaling
+  during wheel zoom and resume explicit scalar resampling 100 ms after
+  the last zoom event.
 
 - `showImage({png, sourceSize, token, file, name, type, channel, channelColor, integer,
   calibration, colorbar})` decodes a base64 PNG. Only `png` is required to
