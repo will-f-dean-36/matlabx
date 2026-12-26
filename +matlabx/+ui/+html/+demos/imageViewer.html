@@ -129,9 +129,39 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
                 <label for="info-opacity">Background opacity</label><input id="info-opacity" type="range" min="0" max="1" step="0.05" value="1">
             </div></details>
         </aside>
+        <aside id="rendering-panel" class="panel right-panel" hidden>
+            <h2>Rendering</h2>
+            <div class="style-fields">
+                <label for="renderer-mode">Renderer</label>
+                <select id="renderer-mode"></select>
+                <label for="render-zoom-cap">Live zoom cap (px)</label>
+                <input id="render-zoom-cap" type="number" min="1" step="1" value="512" placeholder="Off">
+                <label for="render-contrast-cap">Live contrast cap (px)</label>
+                <input id="render-contrast-cap" type="number" min="1" step="1" value="512" placeholder="Off">
+                <label><input id="render-defer-wheel" type="checkbox"> Defer resampling during wheel zoom</label>
+                <label><input id="render-antialias" type="checkbox"> Antialias scalar downsampling</label>
+                <label for="render-downsampling-filter">Downsampling filter</label>
+                <select id="render-downsampling-filter">
+                    <option value="area">Area average</option>
+                    <option value="gaussian">Gaussian</option>
+                </select>
+                <label><input id="render-enlargement" type="checkbox"> Resample fractional enlargement</label>
+                <label for="render-image-mode">Image interpolation</label>
+                <select id="render-image-mode">
+                    <option value="auto">Auto</option>
+                    <option value="smooth">Smooth</option>
+                    <option value="pixelated">Pixelated</option>
+                </select>
+                <label for="render-pixelated-threshold">Auto pixelation threshold (physical ×)</label>
+                <input id="render-pixelated-threshold" type="number" min="0" step="any" placeholder="Default">
+                <label for="render-css-filter">CSS image filter</label>
+                <input id="render-css-filter" type="text" placeholder="None">
+            </div>
+        </aside>
         <nav class="rail" data-rail="right" aria-label="Right panels">
             <button class="rail-button" aria-label="Image Display" title="Image Display" aria-expanded="true" aria-controls="display-panel"><span data-icon="sliders"></span></button>
             <button class="rail-button" aria-label="Overlays" title="Overlays" aria-expanded="false" aria-controls="overlay-panel"><span data-icon="boundaries"></span></button>
+            <button class="rail-button" aria-label="Rendering" title="Rendering" aria-expanded="false" aria-controls="rendering-panel"><span data-icon="filter"></span></button>
             <button class="rail-button" aria-label="Decorations" title="Decorations" aria-expanded="false" aria-controls="decorations-panel"><span data-icon="grid-layout"></span></button>
         </nav>
     </main>

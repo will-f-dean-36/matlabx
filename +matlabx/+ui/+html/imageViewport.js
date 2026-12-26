@@ -31,8 +31,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {},
     onAction = () => {}, options = {}) {
-    const liveZoomMaxSide = validatePreviewCap(options.liveZoomMaxSide);
-    const liveContrastMaxSide = validatePreviewCap(options.liveContrastMaxSide);
+    let liveZoomMaxSide = validatePreviewCap(options.liveZoomMaxSide);
+    let liveContrastMaxSide = validatePreviewCap(options.liveContrastMaxSide);
     const listeners = new AbortController();
     const { signal } = listeners;
     const listen = (target,name,handler,options) => target.addEventListener(name,handler,{ ...options,signal });
@@ -138,7 +138,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     validateDownsamplingFilter(downsamplingFilter);
     let downsampled;
     let downsampleRequest;
-    const deferResamplingDuringWheelZoom = Boolean(options.deferResamplingDuringWheelZoom);
+    let deferResamplingDuringWheelZoom = Boolean(options.deferResamplingDuringWheelZoom);
     let wheelZoomSettleTimer;
     let downsampleDirty = true;
     let space = false;
@@ -803,6 +803,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         const pixelated = imageRendering === "pixelated" ||
             (imageRendering === "auto" && atThreshold);
         surface.classList.toggle("is-pixelated", pixelated);
+        visiblePreview?.classList.toggle("is-pixelated",pixelated);
     }
 
     function validatePixelatedZoomThreshold(value) {
@@ -872,6 +873,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
             surface.after(canvas);
             visiblePreview = canvas;
         }
+        // Live rasters are browser-scaled at the current viewport zoom.
+        canvas.classList.toggle("is-pixelated",surface.classList.contains("is-pixelated"));
         canvas.style.width = surface.style.width;
         canvas.style.height = surface.style.height;
         canvas.style.maskImage = surface.style.maskImage;
@@ -907,6 +910,27 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         linkedZoomLive = contrastLive = contrastDirty = fullPaintPending = false;
         hideLivePreview();
         zoomPreview = contrastPreview = undefined;
+    }
+
+    function setLiveZoomMaxSide(value) {
+        const cap = validatePreviewCap(value);
+        if (cap === liveZoomMaxSide) return;
+        liveZoomMaxSide = cap;
+        zoomPreview = undefined;
+        queueDownsample();
+    }
+
+    function setLiveContrastMaxSide(value) {
+        const cap = validatePreviewCap(value);
+        if (cap === liveContrastMaxSide) return;
+        liveContrastMaxSide = cap;
+        contrastPreview = undefined;
+        if (contrastLive) updateContrastPreview(true);
+    }
+
+    function setDeferResamplingDuringWheelZoom(enabled) {
+        deferResamplingDuringWheelZoom = Boolean(enabled);
+        queueDownsample();
     }
 
     function setAntialiasDownsampling(enabled) {
@@ -1944,6 +1968,9 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         setAntialiasDownsampling,
         setDownsamplingFilter,
         setResampleFractionalEnlargement,
+        setLiveZoomMaxSide,
+        setLiveContrastMaxSide,
+        setDeferResamplingDuringWheelZoom,
         setFilter(value) {
             surface.style.filter = value;
             if (downsampled) downsampled.canvas.style.filter = value;

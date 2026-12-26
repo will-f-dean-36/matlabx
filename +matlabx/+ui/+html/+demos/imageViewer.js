@@ -478,13 +478,7 @@ function setup(htmlComponent) {
             ] }],
             onCommand(id) {
                 if (renderingModes.has(id)) {
-                    if (id === renderingMode) return;
-                    renderingMode = id;
-                    htmlComponent.sendEventToMATLAB("rendererMode",id);
-                    imageStack.reset();
-                    for (const mode of renderingModes.keys()) shell.menuBar.setItem(mode,{checked:mode === id});
-                    byId("status").textContent = renderingModes.get(id);
-                    panes.forEach(pane => pane.switchRenderer());
+                    selectRenderer(id);
                     return;
                 }
                 const theme = themes.get(id);
@@ -505,6 +499,57 @@ function setup(htmlComponent) {
         }
     });
     shell.setLayout("single");
+
+    // Keep the menu and sidebar on the same renderer selection path.
+    const rendererSelect = byId("renderer-mode");
+    rendererSelect.replaceChildren(...[...renderingModes].map(([id,label]) => new Option(label,id)));
+    rendererSelect.value = renderingMode;
+    const rendererDropdown = createHTMLDropdown(rendererSelect,"Renderer");
+
+    function selectRenderer(id) {
+        if (id === renderingMode || !renderingModes.has(id)) return;
+        renderingMode = id;
+        rendererSelect.value = id;
+        rendererDropdown.refresh();
+        htmlComponent.sendEventToMATLAB("rendererMode",id);
+        imageStack.reset();
+        for (const mode of renderingModes.keys()) shell.menuBar.setItem(mode,{checked:mode === id});
+        byId("status").textContent = renderingModes.get(id);
+        panes.forEach(pane => pane.switchRenderer());
+    }
+
+    rendererSelect.addEventListener("change",() => selectRenderer(rendererSelect.value));
+    createHTMLDropdown(byId("render-downsampling-filter"),"Downsampling filter");
+    createHTMLDropdown(byId("render-image-mode"),"Image interpolation");
+
+    const renderingControls = [
+        ["render-zoom-cap","setLiveZoomMaxSide"],
+        ["render-contrast-cap","setLiveContrastMaxSide"],
+        ["render-defer-wheel","setDeferResamplingDuringWheelZoom"],
+        ["render-antialias","setAntialiasDownsampling"],
+        ["render-downsampling-filter","setDownsamplingFilter"],
+        ["render-enlargement","setResampleFractionalEnlargement"],
+        ["render-image-mode","setImageRendering"],
+        ["render-pixelated-threshold","setPixelatedZoomThreshold"],
+        ["render-css-filter","setFilter"]
+    ];
+    for (const [id,method] of renderingControls) {
+        const control = byId(id);
+        control.addEventListener("change",() => {
+            control.setCustomValidity("");
+            const number = control.valueAsNumber;
+            if (control.type === "number" && control.value !== "" &&
+                    (number <= 0 || (id.endsWith("-cap") && !Number.isSafeInteger(number)))) {
+                control.setCustomValidity(id.endsWith("-cap") ? "Enter a positive whole number." : "Enter a positive scale.");
+            }
+            if (!control.reportValidity()) return;
+            const value = control.type === "checkbox" ? control.checked :
+                control.type === "number" ? (control.value === "" ? undefined : control.valueAsNumber) :
+                    control.value.trim();
+            for (const pane of panes) pane.viewport[method](value);
+        });
+    }
+
 
     list.addEventListener("change", () => {
         display.waitForHistogram();

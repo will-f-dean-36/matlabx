@@ -421,6 +421,11 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   When both gestures overlap, the contrast preview takes precedence.
   Copy and export render the current style at full resolution on demand.
   Pixel and overlay coordinates always refer to the original source.
+  Change the caps on a mounted viewport with `setLiveZoomMaxSide(value)`
+  and `setLiveContrastMaxSide(value)`. Pass `undefined` to disable either
+  cap. Use `setDeferResamplingDuringWheelZoom(enabled)` to switch the
+  browser-only fallback. The image viewer demo exposes these settings in
+  its Rendering sidebar.
 
 - `showImage({png, sourceSize, token, file, name, type, channel, channelColor, integer,
   calibration, colorbar})` decodes a base64 PNG. Only `png` is required to
