@@ -174,6 +174,8 @@ function setup(htmlComponent) {
             requestPlane();
         }, pixel => htmlComponent.sendEventToMATLAB("pixelValue", { pane, ...pixel }),
         action => imageAction(pane,action),{
+            liveZoomMaxSide:512,
+            liveContrastMaxSide:512,
             hiddenContextActions:["channelDisplay.color","channelDisplay.lut"],
             onAdjustImage: (_,close) => openAdjust(pane,close),
             onOutput: request => htmlComponent.sendEventToMATLAB("svgOutput",request),
@@ -219,12 +221,12 @@ function setup(htmlComponent) {
             }
             const settings = display.settings(indices[0],nextAuto);
             if (nextLive && !nextAuto && settings.limits?.length === 2 && browserKind) {
-                if (browserKind === "scalar" && imagePresentation.update({ limits:settings.limits })) return;
+                if (browserKind === "scalar" && imagePresentation.update({ limits:settings.limits },{live:true})) return;
                 if (browserKind === "composite") {
                     const focused = "C"+indices[0];
                     const parameters = { ...browserParameters,focused,channels:browserParameters.channels.map(channel =>
                         channel.name === focused ? { ...channel,limits:settings.limits } : channel) };
-                    if (imagePresentation.update(parameters)) return;
+                    if (imagePresentation.update(parameters,{live:true})) return;
                 }
             }
             requestedMode = renderingMode;
@@ -339,7 +341,7 @@ function setup(htmlComponent) {
                     browserKind = kind;
                     browserParameters = parameters;
                     const names = [data.PlaneNames].flat().map(String);
-                    if (imagePresentation.update(parameters)) {
+                    if (imagePresentation.update(parameters,{live})) {
                         presentation = Promise.resolve("ready");
                     } else if (mode === "browser-progressive" && live) {
                         presentation = imagePresentation.preview(frame);

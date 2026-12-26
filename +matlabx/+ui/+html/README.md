@@ -400,6 +400,27 @@ scrollbar is hidden and edge shadows indicate tools outside the visible strip.
   Set `options.deferResamplingDuringWheelZoom: true` to use browser scaling
   during wheel zoom and resume explicit scalar resampling 100 ms after
   the last zoom event.
+- Set `liveZoomMaxSide` to a positive integer to reuse one capped raster
+  during wheel zoom. This takes precedence over browser-only wheel deferral
+  and works independently of the steady-state sampling mode. For linked
+  panes, forward the second callback argument from
+  `onViewChange(state, interaction)` to
+  `peer.setView(state, false, interaction)`. Wheel updates carry
+  `{live: true}` and the final update carries `{live: false}` after 100 ms
+  of idle time. Apps that drive their own gestures must send the final update.
+- Set `liveContrastMaxSide` to a positive integer to render contrast previews
+  from cached, nearest-center samples of the active scalar or rendered
+  planes. Pass `{live: true}` as the second argument to
+  `setScalarDisplay(style, interaction)`, the third argument to
+  `setRenderParameters(parameters, sourceKey, interaction)`, or the second
+  argument to the Image5D adapter's `update(parameters, interaction)`.
+  Resubmit the final values with `{live: false}` or omit the interaction.
+  The final update repaints the full source even when the values match the
+  last preview. Custom render callbacks receive the smaller dimensions and
+  sampled planes during live updates. Affine encodings stay attached.
+  When both gestures overlap, the contrast preview takes precedence.
+  Copy and export render the current style at full resolution on demand.
+  Pixel and overlay coordinates always refer to the original source.
 
 - `showImage({png, sourceSize, token, file, name, type, channel, channelColor, integer,
   calibration, colorbar})` decodes a base64 PNG. Only `png` is required to

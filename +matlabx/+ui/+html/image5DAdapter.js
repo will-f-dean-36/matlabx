@@ -275,14 +275,14 @@ function createImage5DAdapter({ requestBlock, foregroundBusy = () => false, onEr
 
             // Store the latest drag value even before all samples have arrived.
             // A false return lets the app request its MATLAB-rendered drag preview.
-            update(parameters) {
-                if (direct) return direct.type === "scalar" ? viewport.setScalarDisplay(parameters) :
-                    viewport.setRenderParameters(parameters,direct.sourceKey);
+            update(parameters, interaction) {
+                if (direct) return direct.type === "scalar" ? viewport.setScalarDisplay(parameters,interaction) :
+                    viewport.setRenderParameters(parameters,direct.sourceKey,interaction);
                 if (!transfer || !valid(transfer)) return false;
                 transfer.parameters = parameters;
                 if (!transfer.mounted) return upgrade();
-                return transfer.browser.type === "scalar" ? viewport.setScalarDisplay(parameters) :
-                    viewport.setRenderParameters(parameters,transfer.key);
+                return transfer.browser.type === "scalar" ? viewport.setScalarDisplay(parameters,interaction) :
+                    viewport.setRenderParameters(parameters,transfer.key,interaction);
             },
             upgrade,
             invalidate,

@@ -22,14 +22,17 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
  * showImage and replies via showPixel. Callbacks are optional for static
  * images. onAction receives properties, metadata, color, lut, activate,
  * decorationChanged, and maskChanged. Plane requests include {composite} as their second
- * argument. options.onViewChange receives normalized views, and
+ * argument. options.onViewChange receives a normalized view and {live}.
  * options.onBoundaryStateChange receives registered boundary IDs.
  * options.imageRendering selects "auto", "pixelated", or "smooth".
  * options.pixelatedZoomThreshold sets the auto threshold in physical pixels per source pixel.
+ * options.liveZoomMaxSide and options.liveContrastMaxSide cap the respective preview rasters.
  * options.contextActions supplies additional actions for the image menu.
  */
 function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {},
     onAction = () => {}, options = {}) {
+    const liveZoomMaxSide = validatePreviewCap(options.liveZoomMaxSide);
+    const liveContrastMaxSide = validatePreviewCap(options.liveContrastMaxSide);
     const listeners = new AbortController();
     const { signal } = listeners;
     const listen = (target,name,handler,options) => target.addEventListener(name,handler,{ ...options,signal });
@@ -83,6 +86,13 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     let canvasFrame;
     let renderedPlanes;
     let renderRequest;
+    let zoomPreview;
+    let contrastPreview;
+    let visiblePreview;
+    let linkedZoomLive = false;
+    let contrastLive = false;
+    let contrastDirty = false;
+    let fullPaintPending = false;
     let sourceRevision = 0;
     const message = find(".image-viewport-message");
     const overlays = find(".image-viewport-overlays");
@@ -172,21 +182,27 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     function publishView() {
         const state = getView();
         if (!state) return;
-        const key = JSON.stringify(state);
+        const live = wheelZoomSettleTimer !== undefined || linkedZoomLive;
+        const key = JSON.stringify([state,live]);
         if (key !== publishedView) {
             publishedView = key;
-            options.onViewChange?.(state);
+            options.onViewChange?.(state,{live});
         }
     }
 
-    function setView(state, notify = false) {
+    function setView(state, notify = false, {live = false} = {}) {
         if (!getView()) return;
         const { fit: useFit, scale: next, center } = state;
         if (!Number.isFinite(next) || next <= 0 || !center?.every(Number.isFinite) || center.length !== 2) return;
+        if (live && !linkedZoomLive && liveZoomMaxSide) {
+            zoomPreview = undefined;
+            hideDownsample();
+        }
+        linkedZoomLive = Boolean(live);
         setZoom(next,Boolean(useFit));
         if (!useFit) centerView(center);
         updateIndicator();
-        if (!notify) publishedView = JSON.stringify(getView());
+        if (!notify) publishedView = JSON.stringify([getView(),linkedZoomLive || wheelZoomSettleTimer !== undefined]);
     }
 
     function setLayer(id, element) {
@@ -223,6 +239,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         // Apply alpha only to the displayed image. ROI and layer geometry stay in source space.
         surface.style.maskImage = shown ? `url("${maskURL}")` : "";
         if (downsampled) downsampled.canvas.style.maskImage = surface.style.maskImage;
+        if (visiblePreview) visiblePreview.style.maskImage = surface.style.maskImage;
         maskButton.hidden = !maskToolVisible;
         maskButton.disabled = !maskURL;
         maskButton.title = !maskURL ? "No mask available" : shown ? "Hide mask" : "Show mask";
@@ -812,7 +829,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         if (downsampleRequest !== undefined) cancelAnimationFrame(downsampleRequest);
         downsampleRequest = undefined;
         if (downsampled) downsampled.canvas.hidden = true;
-        surface.classList.remove("has-downsample");
+        if (!visiblePreview) surface.classList.remove("has-downsample");
     }
 
     function cancelWheelZoomSettle() {
@@ -820,17 +837,76 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         wheelZoomSettleTimer = undefined;
     }
 
-    // Let the browser scale the source during the gesture. Refresh from the
-    // latest source pixels and zoom once wheel events stop arriving.
+    // Publish the gesture phase even when only a linked peer uses a cap.
     function deferWheelZoomRaster() {
-        if (!deferResamplingDuringWheelZoom || !scalarPlane ||
-                (!antialiasDownsampling && !resampleFractionalEnlargement)) return;
-        if (wheelZoomSettleTimer === undefined) hideDownsample();
+        const defer = deferResamplingDuringWheelZoom && scalarPlane &&
+            (antialiasDownsampling || resampleFractionalEnlargement);
+        if (!liveZoomMaxSide && !defer && !options.onViewChange) return;
+        if (wheelZoomSettleTimer === undefined) {
+            zoomPreview = undefined;
+            if (liveZoomMaxSide || defer) hideDownsample();
+        }
         cancelWheelZoomSettle();
         wheelZoomSettleTimer = setTimeout(() => {
             wheelZoomSettleTimer = undefined;
             queueDownsample();
+            updateIndicator();
         },100);
+    }
+
+    function wantsZoomPreview() {
+        return liveZoomMaxSide && (linkedZoomLive || wheelZoomSettleTimer !== undefined);
+    }
+
+    function hideLivePreview() {
+        if (!visiblePreview) return;
+        visiblePreview.remove();
+        visiblePreview = undefined;
+        surface.classList.remove("has-downsample");
+    }
+
+    function showLivePreview(canvas) {
+        if (visiblePreview !== canvas) {
+            hideDownsample();
+            hideLivePreview();
+            surface.after(canvas);
+            visiblePreview = canvas;
+        }
+        canvas.style.width = surface.style.width;
+        canvas.style.height = surface.style.height;
+        canvas.style.maskImage = surface.style.maskImage;
+        canvas.style.filter = surface.style.filter;
+        surface.classList.add("has-downsample");
+    }
+
+    function previewCanvas(width,height) {
+        const canvas = document.createElement("canvas");
+        canvas.className = "image-viewport-picture image-viewport-downsample image-viewport-live-preview";
+        canvas.setAttribute("aria-hidden","true");
+        canvas.width = width;
+        canvas.height = height;
+        return {canvas,context:canvas.getContext("2d",{alpha:false})};
+    }
+
+    // Copy the installed raster once. CSS then moves and scales the same
+    // preview with the source layout for the rest of the gesture.
+    function showZoomPreview() {
+        if (!zoomPreview) {
+            const [width,height] = cappedPreviewSize(surface.naturalWidth ?? surface.width,
+                surface.naturalHeight ?? surface.height,liveZoomMaxSide);
+            if (!width || !height) return;
+            const preview = previewCanvas(width,height);
+            preview.context.drawImage(surface,0,0,width,height);
+            zoomPreview = preview.canvas;
+        }
+        showLivePreview(zoomPreview);
+    }
+
+    function resetLivePreviews() {
+        cancelWheelZoomSettle();
+        linkedZoomLive = contrastLive = contrastDirty = fullPaintPending = false;
+        hideLivePreview();
+        zoomPreview = contrastPreview = undefined;
     }
 
     function setAntialiasDownsampling(enabled) {
@@ -852,7 +928,8 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function displayRasterTarget() {
-        if (!scalarPlane || surface.hidden || signal.aborted || wheelZoomSettleTimer !== undefined) return;
+        if (!scalarPlane || surface.hidden || signal.aborted || contrastLive || wantsZoomPreview() ||
+                (deferResamplingDuringWheelZoom && wheelZoomSettleTimer !== undefined)) return;
         const physicalScale = scale*window.devicePixelRatio;
         const { width,height } = scalarPlane.bitmap;
         if (physicalScale === 1 && resampleFractionalEnlargement) return [width,height,"identity"];
@@ -868,8 +945,16 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     // Keep the original canvas as the layout, interaction, and export surface.
     // The pixel-aligned canvas only replaces the visible raster.
     function queueDownsample() {
+        if (contrastLive && visiblePreview && visiblePreview === contrastPreview?.canvas) return;
+        if (contrastLive || (wantsZoomPreview() && !surface.hidden)) {
+            if (!contrastLive && zoomPreview && !fullPaintPending) showLivePreview(zoomPreview);
+            else queueRender();
+            return;
+        }
+        zoomPreview = undefined;
         const target = displayRasterTarget();
         if (!target) {
+            hideLivePreview();
             hideDownsample();
             return;
         }
@@ -889,6 +974,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function showDownsample() {
+        hideLivePreview();
         downsampled.canvas.style.maskImage = surface.style.maskImage;
         downsampled.canvas.style.filter = surface.style.filter;
         downsampled.canvas.hidden = false;
@@ -984,6 +1070,10 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         if (resized) {
             surface.style.width = width;
             surface.style.height = height;
+            if (visiblePreview) {
+                visiblePreview.style.width = width;
+                visiblePreview.style.height = height;
+            }
         }
         updateImageRendering();
         queueDownsample();
@@ -1165,6 +1255,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         cancelLoad();
         cancelLoad = () => {};
         cancelRenderRequest();
+        resetLivePreviews();
         planePending = false;
     }
 
@@ -1397,7 +1488,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
 
     // Keep source identity, calibration, overlays and view state on the normal frame path.
     function presentFrame(data, sourceSize, nextMask) {
-        cancelWheelZoomSettle();
+        resetLivePreviews();
         const changedSize = size[0] !== sourceSize[0] || size[1] !== sourceSize[1];
         const changedSource = changedSize || frame.file !== data.file;
         if (changedSource) roiNeedsLayout = true;
@@ -1427,7 +1518,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
     }
 
     function releaseCanvasFrame() {
-        cancelWheelZoomSettle();
+        resetLivePreviews();
         cancelRenderRequest();
         hideDownsample();
         downsampled?.canvas.remove();
@@ -1535,22 +1626,93 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         return "ready";
     }
 
-    function setRenderParameters(parameters, sourceKey = renderedPlanes?.sourceKey) {
+    function setRenderParameters(parameters, sourceKey = renderedPlanes?.sourceKey, {live = false} = {}) {
         if (signal.aborted || planePending || !renderedPlanes || renderedPlanes.sourceKey !== sourceKey) return false;
         renderedPlanes.nextParameters = parameters;
-        if (renderRequest === undefined) {
-            const state = renderedPlanes;
-            renderRequest = requestAnimationFrame(() => {
-                renderRequest = undefined;
-                if (renderedPlanes !== state || signal.aborted) return;
-                try {
-                    redrawRenderedPlanes(state);
-                } catch (error) {
-                    showMessage(`Could not render image: ${error.message}`);
-                }
-            });
-        }
+        updateContrastPreview(live);
         return true;
+    }
+
+    function updateContrastPreview(live) {
+        contrastLive = Boolean(live && liveContrastMaxSide);
+        contrastDirty = contrastLive;
+        fullPaintPending = true;
+        queueRender();
+    }
+
+    // A single animation frame consumes the latest style and gesture state.
+    function queueRender() {
+        if (renderRequest !== undefined || signal.aborted) return;
+        renderRequest = requestAnimationFrame(() => {
+            renderRequest = undefined;
+            try {
+                if (contrastLive) {
+                    if (contrastDirty) paintContrastPreview();
+                    return;
+                }
+                if (fullPaintPending) flushFullPaint();
+                if (wantsZoomPreview() && !surface.hidden) showZoomPreview();
+                else {
+                    // We are already in an animation frame. Paint the settled
+                    // raster now when a full scalar repaint invalidated it.
+                    if (downsampleRequest !== undefined) {
+                        cancelAnimationFrame(downsampleRequest);
+                        downsampleRequest = undefined;
+                        drawDownsample();
+                    }
+                }
+            } catch (error) {
+                showMessage(`Could not render image: ${error.message}`);
+            }
+        });
+    }
+
+    function flushFullPaint() {
+        if (!fullPaintPending) return;
+        fullPaintPending = false;
+        zoomPreview = undefined;
+        if (scalarPlane) {
+            paintScalarPlane(scalarPlane,scalarPlane.limits,scalarPlane.colors);
+            downsampleDirty = true;
+        } else if (renderedPlanes) redrawRenderedPlanes(renderedPlanes);
+        if (!contrastLive && !wantsZoomPreview()) queueDownsample();
+    }
+
+    // Cache typed samples in display order without expanding affine codes.
+    // Use the same source indices for all planes so blends stay registered.
+    function paintContrastPreview() {
+        if (!contrastPreview) {
+            const {width,height} = canvasFrame.bitmap;
+            const [w,h] = cappedPreviewSize(width,height,liveContrastMaxSide);
+            const preview = previewCanvas(w,h);
+            preview.bitmap = preview.context.createImageData(w,h);
+            if (scalarPlane) {
+                preview.samples = samplePreviewPlane(scalarPlane.samples,width,height,w,h);
+                preview.encoding = scalarPlane.encoding;
+                preview.packed = new Uint32Array(preview.bitmap.data.buffer);
+            } else {
+                const {planes,encodings,render,blend} = renderedPlanes;
+                const samples = new Map();
+                const named = Object.fromEntries(Object.entries(planes).map(([name,values]) => {
+                    if (!samples.has(values)) samples.set(values,samplePreviewPlane(values,width,height,w,h));
+                    return [name,samples.get(values)];
+                }));
+                preview.state = {planes:Object.freeze(named),encodings,width:w,height:h,
+                    render:blend === undefined ? render : createImage5DBlend(blend)};
+            }
+            contrastPreview = preview;
+        }
+        const preview = contrastPreview;
+        if (scalarPlane) paintScalarPlane(preview,scalarPlane.limits,scalarPlane.colors);
+        else {
+            const parameters = renderedPlanes.nextParameters;
+            renderPlanePixels(preview.state,preview,parameters);
+            preview.context.putImageData(preview.bitmap,0,0);
+            renderedPlanes.parameters = parameters;
+            if (pixel) readRenderedPixel();
+        }
+        showLivePreview(preview.canvas);
+        contrastDirty = false;
     }
 
     function redrawRenderedPlanes(state) {
@@ -1575,15 +1737,18 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         updateBottomInfo();
     }
 
-    function setScalarDisplay({ limits = scalarPlane?.limits, lut } = {}) {
+    function setScalarDisplay({ limits = scalarPlane?.limits, lut } = {}, {live = false} = {}) {
         if (!scalarPlane || signal.aborted) return false;
         validateScalarLimits(limits);
         const colors = lut === undefined ? scalarPlane.colors : scalarDisplayColors(lut);
-        paintScalarPlane(scalarPlane,limits,colors);
-        downsampleDirty = true;
-        queueDownsample();
         scalarPlane.limits = [...limits];
         scalarPlane.colors = colors;
+        if (liveContrastMaxSide) updateContrastPreview(live);
+        else {
+            paintScalarPlane(scalarPlane,limits,colors);
+            downsampleDirty = true;
+            queueDownsample();
+        }
         frame.colorbar = scalarColorbar(limits,colors);
         setColorbar(frame.colorbar);
         return true;
@@ -1660,10 +1825,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
 
     const output = createSVGOutput(toolbar,(outputSize,physicalScale,included,visibleAreaOnly = true) => {
         // Capture the most recent drag value even if its animation frame has not run.
-        if (renderRequest !== undefined) {
-            cancelRenderRequest();
-            redrawRenderedPlanes(renderedPlanes);
-        }
+        flushFullPaint();
         return viewportSVG(surface,scroll,frame,size,
             [...layers.values(),drawingLayer],maskEnabled ? maskPNG : undefined,outputSize,physicalScale,
             exportDecorations(included),visibleAreaOnly);
@@ -1785,6 +1947,7 @@ function createImageViewport(parent, onPlaneChange = () => {}, onPixel = () => {
         setFilter(value) {
             surface.style.filter = value;
             if (downsampled) downsampled.canvas.style.filter = value;
+            if (visiblePreview) visiblePreview.style.filter = value;
         }
     };
 }
@@ -1929,6 +2092,29 @@ function paintScalarPlane(plane, limits, colors) {
 
 function scalarColorbar(limits, colors) {
     return { limits:[...limits], colors:colors.css };
+}
+
+function validatePreviewCap(value) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) {
+        throw new RangeError("A live preview cap must be a positive integer.");
+    }
+    return value;
+}
+
+function cappedPreviewSize(width,height,maxSide) {
+    const ratio = Math.min(1,maxSide/Math.max(width,height));
+    return [Math.max(1,Math.round(width*ratio)),Math.max(1,Math.round(height*ratio))];
+}
+
+// Pick the source pixel nearest each preview pixel center. Keep the sample
+// type and any missing codes intact for the normal renderer to interpret.
+function samplePreviewPlane(values,width,height,w,h) {
+    const preview = new values.constructor(w*h);
+    for (let y=0; y<h; y++) {
+        const row = Math.floor((y+0.5)*height/h)*width;
+        for (let x=0; x<w; x++) preview[y*w+x] = values[row+Math.floor((x+0.5)*width/w)];
+    }
+    return preview;
 }
 
 function validateDownsamplingFilter(filter) {
